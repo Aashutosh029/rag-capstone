@@ -1,0 +1,37 @@
+{
+  "Irany2026": {
+    "arxiv_id": "2605.01664",
+    "session_id": "e19b6ed0-f922-5ab0-ab3b-3a5e409145af",
+    "source_url": "https://arxiv.org/html/2605.01664",
+    "title": "A Hybrid Retrieval and Reranking Framework for Evidence-Grounded Retrieval-Augmented Generation",
+    "n_chunks": 43
+  },
+  "Yu2024": {
+    "arxiv_id": "2405.07437",
+    "session_id": "8a643578-1c49-5f73-a53c-01a0d66077c7",
+    "source_url": "https://arxiv.org/html/2405.07437",
+    "title": "Evaluation of Retrieval-Augmented Generation: A Survey",
+    "n_chunks": 36
+  },
+  "Wallat2024": {
+    "arxiv_id": "2412.18004",
+    "session_id": "4d51b0ba-a135-57a2-8360-2f5461e13390",
+    "source_url": "https://arxiv.org/html/2412.18004",
+    "title": "Correctness is not Faithfulness in RAG Attributions",
+    "n_chunks": 29
+  },
+  "Song2026": {
+    "arxiv_id": "2605.04495",
+    "session_id": "9d092615-bba3-5421-a47e-40d25969ff7d",
+    "source_url": "https://arxiv.org/html/2605.04495",
+    "title": "CAR: Query-Guided Confidence-Aware Reranking for Retrieval-Augmented Generation",
+    "n_chunks": 53
+  },
+  "Caruzzo2026": {
+    "arxiv_id": "2607.09349",
+    "session_id": "6b01f00a-514e-531f-9f6d-f500c39d5f41",
+    "source_url": "https://arxiv.org/html/2607.09349",
+    "title": "Deceptive Grounding: Entity Attribution Failure in Clinical Retrieval-Augmented Generation",
+    "n_chunks": 73
+  }
+}

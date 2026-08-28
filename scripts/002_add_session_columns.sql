@@ -1,0 +1,8 @@
+ALTER TABLE chunks
+ADD COLUMN IF NOT EXISTS session_id UUID DEFAULT NULL,
+ADD COLUMN IF NOT EXISTS source_url TEXT DEFAULT NULL,
+ADD COLUMN IF NOT EXISTS page_title TEXT DEFAULT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_chunks_session_id
+    ON chunks (session_id)
+    WHERE session_id IS NOT NULL;
