@@ -28,7 +28,8 @@ ingest_data = ingest_resp.json()
 print("Ingest response:", ingest_data)
 
 print("\n=== STEP 3: DATABASE AUDIT (IMMEDIATELY POST-INGEST) ===")
-conn = psycopg2.connect("postgresql://rag:devpass@postgres:5432/rag_capstone")
+db_dsn = os.getenv("DATABASE_URL", "postgresql://rag:devpass@localhost:5432/rag_capstone")
+conn = psycopg2.connect(db_dsn)
 with conn.cursor() as cur:
     cur.execute("SELECT COUNT(*), MIN(doc_title) FROM chunks WHERE session_id = %s;", (test_sid,))
     count_post_ingest, sample_title = cur.fetchone()
@@ -62,7 +63,8 @@ for i, opt in enumerate(session_options.keys(), 1):
     print(f"  {i}. {opt}")
 
 print("\n=== STEP 6b: DATABASE STATE AFTER LOGOUT/RE-LOGIN ===")
-conn = psycopg2.connect("postgresql://rag:devpass@postgres:5432/rag_capstone")
+db_dsn = os.getenv("DATABASE_URL", "postgresql://rag:devpass@localhost:5432/rag_capstone")
+conn = psycopg2.connect(db_dsn)
 with conn.cursor() as cur:
     cur.execute("SELECT COUNT(*), MIN(doc_title), MIN(filepath) FROM chunks WHERE session_id = %s;", (test_sid,))
     count_after_logout, title_after, path_after = cur.fetchone()

@@ -41,7 +41,8 @@ chunks_added = ingest_data["total_chunks"]
 print(f"Chunks created for session {test_sid}: {chunks_added}")
 
 # Query DB immediately
-conn = psycopg2.connect("postgresql://rag:devpass@postgres:5432/rag_capstone")
+db_dsn = os.getenv("DATABASE_URL", "postgresql://rag:devpass@localhost:5432/rag_capstone")
+conn = psycopg2.connect(db_dsn)
 with conn.cursor() as cur:
     cur.execute("SELECT COUNT(*) FROM chunks WHERE session_id = %s;", (test_sid,))
     count_immediate = cur.fetchone()[0]
@@ -69,7 +70,8 @@ grounding_ids = set(meta["session_id"] for meta in grounding.values())
 
 def load_custom_sessions_test(grounding_session_ids: set[str]) -> dict[str, dict]:
     """Mirror exact logic in src/ui/app.py"""
-    conn = psycopg2.connect("postgresql://rag:devpass@postgres:5432/rag_capstone")
+    db_dsn = os.getenv("DATABASE_URL", "postgresql://rag:devpass@localhost:5432/rag_capstone")
+    conn = psycopg2.connect(db_dsn)
     with conn.cursor() as cur:
         cur.execute("""
             SELECT 
@@ -123,7 +125,8 @@ print("[VERIFIED] Grounding paper sessions are strictly protected (403 Forbidden
 # Step 5: Test Explicit Deletion of Custom Session
 print(f"\n--- 6. EXPLICIT DELETION OF TEST SESSION ---")
 # First clean up any remnants from earlier runs if any
-conn = psycopg2.connect("postgresql://rag:devpass@postgres:5432/rag_capstone")
+db_dsn = os.getenv("DATABASE_URL", "postgresql://rag:devpass@localhost:5432/rag_capstone")
+conn = psycopg2.connect(db_dsn)
 with conn.cursor() as cur:
     cur.execute("SELECT DISTINCT session_id FROM chunks WHERE session_id IS NOT NULL AND session_id::text != ALL(%s);", (list(grounding_ids),))
     extra_sids = [str(r[0]) for r in cur.fetchall() if str(r[0]) != test_sid]
@@ -141,7 +144,8 @@ print("DELETE API Response:", del_resp.json())
 
 # Step 6: Verify chunks and documents are removed from DB
 print(f"\n--- 7. DATABASE AUDIT POST-DELETION ---")
-conn = psycopg2.connect("postgresql://rag:devpass@postgres:5432/rag_capstone")
+db_dsn = os.getenv("DATABASE_URL", "postgresql://rag:devpass@localhost:5432/rag_capstone")
+conn = psycopg2.connect(db_dsn)
 with conn.cursor() as cur:
     cur.execute("SELECT COUNT(*) FROM chunks WHERE session_id = %s;", (test_sid,))
     count_after_del = cur.fetchone()[0]

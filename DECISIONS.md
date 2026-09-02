@@ -788,8 +788,154 @@ refusal reads differently from a high-confidence one.
 
 **Architecture Nuance & Caveat:** Refusal capability (system-prompt-enforced context grounding and out-of-domain refusals) is reliably and robustly honored by the primary Groq backend (`openai/gpt-oss-20b` / `120b`), where RAGAS evaluations confirm high negative refusal precision. However, it is not guaranteed under the local CPU fallback (`Phi-3 Mini`), where model capacity is insufficient to reliably prioritize negative prompt constraints over parametric completion instincts. This is documented as a known graceful-degradation boundary: fallback preserves service availability and answers queries, but negative refusal guarantees apply strictly to the primary cloud tier.
 
-**Deterministic Refusal Backstop (Orchestration Layer):** Crucially, the system maintains a hard refusal backstop independent of the generation backend. In `answer_query_stream()`, if the retrieval/reranking stage yields zero candidate chunks (`if not chunks:`), the pipeline immediately emits the standard refusal payload with `generation_backend: null` and zero LLM invocation (verified in E2E Step 6). Thus, refusal is broken under fallback only when retrieval returns plausible-but-wrong chunks, not when retrieval yields zero evidence.
+**---
 
+## [P7 Infrastructure] Database Migration to Native Windows PostgreSQL 18 with Precompiled pgvector
 
+**Decision:** Migrated the persistence layer from the Dockerized `rag-pg` container (`pgvector/pgvector:pg16` on container port 5432 / host port 5433) to a native local Windows PostgreSQL 18 instance (`postgresql-x64-18` on port 5432). The FastAPI backend (`rag-app`) and Streamlit frontend (`rag-ui`) remain fully containerized in Docker, routing database operations to the host database via `host.docker.internal:5432`.
 
+**pgvector on Windows:** The official `pgvector` project does not distribute precompiled Windows binaries. We utilized the actively-maintained precompiled distribution for PostgreSQL 18 on Windows from `andreiramani/pgvector_pgsql_windows` (v0.8.6). Files (`vector.dll`, `vector.control`, `vector--*.sql`) were installed into `C:\Program Files\PostgreSQL\18\`, the service restarted, and extension sanity tests (including cosine distance calculations `<=>` and HNSW indexing) passed 100%.
+
+**Migration & Data Integrity:**
+- All 5 documents and 236 chunks (Irany2026: 43, Yu2024: 36, Wallat2024: 29, Song2026: 55, Caruzzo2026: 73) were dumped from `rag-pg` and restored into the native `rag_capstone` database.
+- `rag-pg` service was commented out in `docker-compose.yml`, while `rag-app` environment was updated to `DATABASE_URL=postgresql://rag:devpass@host.docker.internal:5432/rag_capstone`.
+- Live end-to-end retrieval and generation query verified against the native database with 100% fidelity.
+
+---
+
+## [P7 Reranker] RERANK_TOP_N changed from 15 to 8
+
+**Decision:** Reduced the number of RRF-fused candidates passed to the BGE-reranker-v2-m3 cross-encoder from 15 to 8. Changed in src/rerank/config.py (default value) and documented in code comment. Effective 01 Sep 2026.
+
+**What changed:** RERANK_TOP_N default: 15 → 8
+
+**Why — latency benchmark data (CPU-only container, no GPU):**
+
+A systematic benchmark was run against the production Docker container using the same 15 (query, chunk) pairs from session e19b6ed0-f922-5ab0-ab3b-3a5e409145af (Irany2026, 43 chunks). 3 repetitions per configuration, min/median/max reported:
+
+| Configuration | Median latency | Speedup vs baseline |
+|---|---|---|
+| BASELINE: max_length=512, fp32, 4 threads, top_n=15 | 60.02s | 1.00× |
+| max_length=256, fp32, 4 threads | 33.95s | 1.77× — **REJECTED** (changes top-5 rank order on 4/5 queries) |
+| max_length=128, fp32, 4 threads | 16.93s | 3.55× — **REJECTED** (severe rank reordering) |
+| max_length=512, fp32, **8 threads** | 67.30s | **0.89× — SLOWER** (memory-bandwidth-bound; cache contention) |
+| max_length=256, fp32, 8 threads | 38.01s | 1.58× — REJECTED (rank changes + no advantage over t=4) |
+| max_length=512, **fp16**, 4 threads | 65.54s | **0.92× — SLOWER** (fp16 emulated in software; no AVX512-FP16) |
+| **top_n=8**, max_length=512, fp32, 4 threads | **30.68s avg** | **~2.0×** |
+
+**Why top_n=8 was chosen — live quality test (5 queries × 3 configs = 15 runs):**
+
+5 diverse queries were run end-to-end (retrieval → rerank → generate) against the Irany2026 session at top_n=15, 8, and 5. Results:
+
+- **top_n=8 vs top_n=15:** 3/5 queries produced identical chunk sets; 5/5 produced equivalent answers. 2.0× rerank speedup (avg 60.5s → 30.7s) confirmed across all queries.
+- **top_n=5 — REJECTED for two hard failures:**
+  1. Q1 ("What three factors...") returned a hard refusal despite chunk 528 (Abstract, the primary grounding source) being present in the 5-chunk set. The specific 5-chunk combination triggered the system's insufficient-information guard.
+  2. Q4 ("Limitations + future work") silently lost the "Future work" section because chunk 568 (VI Conclusion) fell below the top_n=5 RRF cutoff. The model correctly reported "heading present but no directions provided in the excerpt" — factually honest but an incomplete answer caused by a retrieval pool truncation, not model behaviour.
+
+**What was rejected and why:**
+- **top_n=5:** Hard refusal on Q1, incomplete answer on Q4 (2/5 quality regressions).
+- **More threads (t=8):** 11% slower — cross-encoder is memory-bandwidth-bound at this batch size; thread-sync overhead outweighs parallelism gain.
+- **fp16 on CPU:** 9% slower — PyTorch emulates fp16 without AVX512-FP16 hardware support; cast overhead exceeds any compute savings.
+- **max_length truncation (256/128):** Changes top-5 rank order significantly because discriminative content in long chunks (tokens 257–442) is silently discarded, reordering candidates that scored correctly at full length.
+
+**Caveat — prior eval results unaffected:**
+The P5 and P6 retrieval/reranking evaluations (Recall@5, MRR@5, nDCG@5, faithfulness, RAGAS) were all computed at top_n=15. This change is post-eval and does not retroactively apply to or invalidate those benchmark numbers. The eval scores on file describe the system as measured. Any future re-evaluation at top_n=8 would need to be reported as a new measurement, not a correction to prior results.
+
+**Verified:** Rebuild + live query confirmed erank_total ≈ 30s (vs prior ~60–95s) with correct grounding.
+
+---
+
+## [P7 Auth & User Management] User Registration, Profile Management, and Global Chat History (01–02 Sep 2026)
+
+**Status:** Resolved and verified.
+
+**Context & Scope Note:** This was a **late-P7 scope addition** executed alongside the reranker latency optimization (01–02 Sep 2026). The original P0–P6 architecture and project plan operated under a single hardcoded administrative user (`admin`). Multi-user registration, account self-service, and persistent chat history were added late in P7 to round out product completeness for demonstration. This should be explicitly identified in the final report's methodology section as a late extension rather than part of the original core RAG research plan.
+
+**What was added:**
+1. **Self-Registration (Signup):** Users can register with `full_name`, `email`, `username`, and `password` (≥8 characters). Login now supports dual-identifier authentication (username or email).
+2. **Profile Page:**
+   - Displays user details (`username`, `email`, `full_name`, `created_at`).
+   - **Password Change:** Allows authenticated users to change their password upon verifying their current password. Existing JWT sessions remain stateless and valid until natural expiration.
+   - **Account Deletion:** Dedicated danger zone with double-confirmation (password re-entry + confirmation checkbox). Includes an **admin-protection guard** (the `admin` account cannot be deleted, enforced both in backend API with `HTTP 403 Forbidden` and completely hidden in the UI). Deleting a user triggers automatic logout and full database cascade deletion.
+3. **Global Chat History:**
+   - Automatically logs all completed query-answer interactions into the database in the background upon stream completion, without adding latency or blocking the generation response.
+   - History page in Streamlit groups interactions by session (most-recent activity first, with chronological sorting within each session group), displaying queries, answer snippets with expandable full-answer view, grounded source links, and timestamps. Strict per-user data isolation ensures users only see their own history.
+
+**New Database Schema:**
+- `users` table: Added `email VARCHAR(255) UNIQUE` and `full_name VARCHAR(255)` (`scripts/migrate_add_email.sql`). Backfilled admin account with placeholder email `admin@example.com`.
+- `chat_history` table (`scripts/migrate_add_chat_history.sql`):
+  ```sql
+  CREATE TABLE IF NOT EXISTS chat_history (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      session_id UUID,
+      session_label TEXT,
+      source_url TEXT,
+      query TEXT NOT NULL,
+      answer TEXT NOT NULL,
+      created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+  );
+  CREATE INDEX IF NOT EXISTS idx_chat_history_user_id ON chat_history(user_id);
+  CREATE INDEX IF NOT EXISTS idx_chat_history_created_at ON chat_history(created_at DESC);
+  ```
+
+**New API Endpoints:**
+- `POST /auth/register` — Validates credentials, checks for duplicate username/email (returns `409 Conflict`), hashes password via bcrypt, and provisions the user record.
+- `GET /auth/me` — Protected endpoint returning current user profile information.
+- `POST /auth/change-password` — Protected endpoint requiring current password verification and ≥8 character length check.
+- `DELETE /auth/account` — Protected endpoint requiring password verification; rejects deletion of `admin` with `403 Forbidden`; cascades deletions of user records and related chat history.
+- `GET /history` — Protected endpoint returning paginated chat history scoped strictly to the calling user (`WHERE user_id = :user_id`).
+
+**Verification & Testing Approach:**
+Development followed an additive, staged verification methodology where each layer was tested end-to-end against the live containerized database before the next stage commenced:
+1. **Schema & Migration:** SQL migrations executed against live PostgreSQL 18; column constraints, foreign keys, and indexes verified via `\d`.
+2. **Auth Backend:** Registration, conflict handling (409 on duplicate username/email), and dual-identifier login verified across multiple test users.
+3. **Chat History Logging:** Asynchronous logging verified across multi-session streaming queries with non-blocking error traps.
+4. **Account Management Endpoints:** Tested `GET /auth/me`, `POST /auth/change-password` (invalid current password vs. valid), subsequent login with new password, `DELETE /auth/account` rejection on `admin` (403), and successful user deletion with direct SQL assertion of foreign key cascade on `chat_history`.
+5. **UI Integration:** Streamlit 4-column navigation (💬 Chat, ⬆ Ingest, 🕐 History, 👤 Profile), tabbed auth gate (Sign in / Create account), empty-state handling for new users, and end-to-end deletion redirect confirmed.
+
+---
+
+## [P7 Ingest & Database] Primary Key Sequence Desync and Hardened Duplicate Ingestion (02 Sep 2026)
+
+**Status:** Resolved and verified.
+
+**What broke:**
+Following the migration from Dockerized PostgreSQL to native Windows PostgreSQL 18, the auto-increment sequences `chunks_id_seq` and `documents_id_seq` were left desynchronized relative to the actual `MAX(id)` present in the database tables. Restored data contained explicit IDs (up to `id=763` for chunks and `id=56` for documents), but PostgreSQL sequences retained stale low values (`chunks_id_seq=720`, `documents_id_seq=18`).
+
+**Symptom chain & false-positive misclassification:**
+1. When new documents or session chunks were ingested, PostgreSQL attempted to allocate `id=721`.
+2. Because chunk `id=721` already existed in the table, `INSERT INTO chunks ... ON CONFLICT DO NOTHING;` silently caught the primary-key unique constraint violation on `chunks_pkey` and skipped row insertion, setting `cur.rowcount = 0`.
+3. The previous ingestion heuristic interpreted `inserted_count == 0` as `"already_exists"`, falsely reporting `_AlreadyIngestedError: "This URL has already been ingested into this session."` when in reality zero rows had been written.
+4. This symptom cascade simultaneously broke three key UI features:
+   - Newly ingested sessions never appeared in the sidebar corpus selector dropdown.
+   - The "Go to chat →" navigation button never rendered (as `indexed_sources` remained 0).
+   - Re-ingestion was permanently blocked for the affected URL under that session, despite the database containing zero chunks for that session.
+
+**Root cause identification:**
+Direct database sequence inspection revealed the discrepancy:
+- `chunks`: `MAX(id) = 763` vs `chunks_id_seq last_value = 720`
+- `documents`: `MAX(id) = 56` vs `documents_id_seq last_value = 18`
+
+**Resolution & Fixes:**
+1. **Immediate Sequence Data Repair:** Synchronized both table sequences to current table maximums via `setval`:
+   ```sql
+   SELECT setval('chunks_id_seq', (SELECT COALESCE(MAX(id), 1) FROM chunks));
+   SELECT setval('documents_id_seq', (SELECT COALESCE(MAX(id), 1) FROM documents));
+   ```
+2. **Ingestion Hardening & Robustness Fix ([`src/ingest/url_ingest.py`](file:///d:/Github/rag-capstone/src/ingest/url_ingest.py)):**
+   - Replaced the ambiguous `rowcount == 0` heuristic with an explicit pre-check query performed before attempting insertion:
+     ```sql
+     SELECT 1 FROM chunks WHERE session_id = %s AND source_url = %s LIMIT 1
+     ```
+   - If this pre-check finds a record, `_AlreadyIngestedError` (`error_type="already_exists"`) is raised cleanly without performing unnecessary embedding or DB writes.
+   - If the pre-check passes (confirming no duplicate exists) but the subsequent `INSERT` yields `inserted_count == 0`, the system logs a high-priority server error via `logger.error` with the `session_id` and `source_url`, and raises `_InsertFailedUnexpectedlyError` (`error_type="insert_failed_unexpectedly"`). Real database conflicts and sequence failures are now clearly distinguished from user duplicates.
+
+**Verification:**
+1. **Clean Ingestion:** Ingested a new URL (`Cosine similarity`) into a fresh session — successfully wrote 13 chunks with `status="ok"`.
+2. **Duplicate Pre-Check:** Attempted to re-ingest the same URL into the same session — pre-check immediately caught the duplicate, returning `error_type="already_exists"`.
+3. **Sequence Desync Simulation:** Deliberately set `chunks_id_seq` back to 720 and attempted to ingest a new URL (`Dot product`) — confirmed the pipeline returned `error_type="insert_failed_unexpectedly"`, logged server-side diagnostic details, and never misreported the error as a duplicate. Sequences were subsequently restored to `MAX(id)`.
+
+**Methodology & Migration Lesson:**
+In PostgreSQL, restoring or copying data with explicit primary key IDs does not automatically advance sequence objects. Any database dump/restore or table replication procedure must include explicit sequence resynchronization (`setval`), particularly in architectures using `ON CONFLICT DO NOTHING`, which can silently swallow primary-key collisions.
 

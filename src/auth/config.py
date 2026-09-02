@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-DB_DSN = os.environ.get("DATABASE_URL", "postgresql://rag:devpass@localhost:5433/rag_capstone")
+DB_DSN = os.environ.get("DATABASE_URL", "postgresql://rag:devpass@localhost:5432/rag_capstone")
 
 # IMPORTANT: JWT_SECRET_KEY has no safe default. Generate one with:
 #   python -c "import secrets; print(secrets.token_hex(32))"

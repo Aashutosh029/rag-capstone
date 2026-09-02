@@ -26,11 +26,18 @@ logger = logging.getLogger(__name__)
 
 _reranker_instance: FlagReranker | None = None
 
+# Module-level singleton audit — printed once at import time.
+print(f"[TIMING][STARTUP] reranker loaded — BGE-reranker-v2-m3 is a lazy singleton (_reranker_instance). "
+      f"Model={RERANK_MODEL_NAME}, device={RERANK_DEVICE}, fp16={RERANK_USE_FP16}, enabled={RERANK_ENABLED}. "
+      f"NOT re-instantiated per request.")
+
 
 def get_reranker() -> FlagReranker:
     """Lazily load and cache the FlagReranker singleton."""
     global _reranker_instance
     if _reranker_instance is None:
+        print(f"[TIMING][WARNING] Model reloaded per request: {RERANK_MODEL_NAME}  "
+              f"(cold load — this is the FIRST call; subsequent calls will reuse the singleton)")
         logger.info(f"Loading reranker model: {RERANK_MODEL_NAME} (this happens once)")
         start = time.perf_counter()
         _reranker_instance = FlagReranker(
@@ -39,7 +46,10 @@ def get_reranker() -> FlagReranker:
             device=RERANK_DEVICE,
         )
         elapsed = time.perf_counter() - start
+        print(f"[TIMING] reranker_model_cold_load: {elapsed:.2f}s  ({RERANK_MODEL_NAME})")
         logger.info(f"Reranker model loaded in {elapsed:.2f}s")
+    else:
+        print(f"[TIMING] reranker_model_warm: 0.000s  (singleton reused, no reload)")
     return _reranker_instance
 
 
@@ -87,6 +97,7 @@ def rerank(
     if isinstance(scores, float):
         scores = [scores]
 
+    print(f"[TIMING] reranker_compute_score: {elapsed:.3f}s  ({len(candidates)} pairs)")
     logger.info(f"Reranked {len(candidates)} candidates in {elapsed:.3f}s")
 
     scored = [

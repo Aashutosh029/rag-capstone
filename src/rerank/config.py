@@ -13,8 +13,14 @@ import os
 RERANK_MODEL_NAME = os.getenv("RERANK_MODEL_NAME", "BAAI/bge-reranker-v2-m3")
 
 # How many RRF-fused candidates to feed into the reranker.
-# Locked scope: 10-15 (see DECISIONS.md).
-RERANK_TOP_N = int(os.getenv("RERANK_TOP_N", "15"))
+# Changed from 15 → 8 (P7, 01 Sep 2026): CPU reranker latency benchmark showed
+# ~60s median at top_n=15 vs ~30s at top_n=8 with equivalent answer quality on
+# 5/5 live test queries (identical or equivalent grounding chunks in all cases).
+# top_n=5 rejected — caused a hard refusal on Q1 and silently dropped the
+# "Future work" section on Q4. More threads (t=8) rejected — 11% slower due to
+# memory-bandwidth saturation. fp16 on CPU rejected — 9% slower, software
+# emulation only (no AVX512-FP16). See DECISIONS.md [P7 Reranker] for full data.
+RERANK_TOP_N = int(os.getenv("RERANK_TOP_N", "8"))
 
 # How many reranked results to pass on to the LLM prompt builder.
 RERANK_TOP_K = int(os.getenv("RERANK_TOP_K", "5"))

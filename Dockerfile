@@ -23,10 +23,11 @@ RUN pip install --no-cache-dir --default-timeout=1000 -r requirements.txt
 
 COPY . .
 
-# Enforce offline mode at runtime – any accidental HF network call will
-# fail fast instead of hanging on retries.
-ENV TRANSFORMERS_OFFLINE=1
-ENV HF_DATASETS_OFFLINE=1
+ENV PYTHONPATH=/app
+
+# Offline mode can be toggled via environment variables if desired
+# ENV TRANSFORMERS_OFFLINE=1
+# ENV HF_DATASETS_OFFLINE=1
 
 EXPOSE 8000
 

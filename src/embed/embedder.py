@@ -27,7 +27,7 @@ import torch
 torch.set_num_threads(8)
 
 DB_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://rag:devpass@localhost:5433/rag_capstone"
+    "DATABASE_URL", "postgresql://rag:devpass@localhost:5432/rag_capstone"
 )
 
 # Optimized batch size for 8-core CPU

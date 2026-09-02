@@ -1,8 +1,10 @@
 import json
+import os
 import psycopg2
 
 def main():
-    conn = psycopg2.connect("postgresql://rag:devpass@localhost:5433/rag_capstone")
+    db_url = os.getenv("DATABASE_URL", "postgresql://rag:devpass@localhost:5432/rag_capstone")
+    conn = psycopg2.connect(db_url)
     with conn.cursor() as cur:
         # Check counts before
         cur.execute("SELECT COUNT(*) FROM chunks WHERE session_id IS NULL;")

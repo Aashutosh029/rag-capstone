@@ -56,3 +56,8 @@ htmlcov/
 *.swo
 .DS_Store
 Thumbs.db
+
+# Temporary, Backups & Local utilities
+*.bak
+*.tmp
+pgvector_temp/

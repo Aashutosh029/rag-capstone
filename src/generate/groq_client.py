@@ -13,6 +13,7 @@ changes beyond the import line -- this is a drop-in swap, not a refactor.
 
 import logging
 import os
+import time
 
 from groq import APIConnectionError, APIStatusError, APITimeoutError, Groq, RateLimitError
 
@@ -69,11 +70,21 @@ def generate(prompt: str, system: str | None = None, temperature: float = 0.1) -
     messages.append({"role": "user", "content": prompt})
 
     try:
+        _t0 = time.perf_counter()
         response = client.chat.completions.create(
             model=GROQ_ACTIVE_MODEL,
             messages=messages,
             temperature=temperature,
         )
+        _t_groq = time.perf_counter() - _t0
+        _usage = getattr(response, "usage", None)
+        _tok_info = (
+            f"prompt_tokens={_usage.prompt_tokens}, "
+            f"completion_tokens={_usage.completion_tokens}, "
+            f"total_tokens={_usage.total_tokens}"
+            if _usage else "usage=unavailable"
+        )
+        print(f"[TIMING] groq_api_call: {_t_groq:.3f}s  (model={GROQ_ACTIVE_MODEL}, {_tok_info})")
     except RateLimitError as e:
         raise GroqRateLimitError(f"Groq rate limit / quota exceeded (429): {e}") from e
     except (APIConnectionError, APITimeoutError) as e:
@@ -87,3 +98,4 @@ def generate(prompt: str, system: str | None = None, temperature: float = 0.1) -
         return response.choices[0].message.content
     except (IndexError, AttributeError) as e:
         raise GroqGenerationError(f"Unexpected response shape from Groq: {e}") from e
+

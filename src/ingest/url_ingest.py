@@ -5,6 +5,7 @@ Session-scoped URL ingestion pipeline.
 Orchestrates: fetch -> chunk -> filter -> embed -> atomic DB insert.
 Each stage is independently testable (see scratch/test_*.py).
 """
+import logging
 import os
 import psycopg2
 import psycopg2.extras
@@ -14,6 +15,8 @@ from src.chunk.splitter import Chunk
 from src.embed.embedder import sparse_to_jsonable
 
 load_dotenv()
+
+logger = logging.getLogger("rag.ingest")
 
 # Shared embedding constants — single source of truth for both
 # embedder.py and this module so tuning one file updates both.
@@ -50,6 +53,14 @@ def get_connection():
     return psycopg2.connect(os.getenv("DATABASE_URL"))
 
 
+class _AlreadyIngestedError(Exception):
+    """Raised when all chunks for a URL already exist in the target session."""
+
+
+class _InsertFailedUnexpectedlyError(Exception):
+    """Raised when DB insert fails unexpectedly (e.g. sequence desync / unexpected conflict) despite pre-check passing."""
+
+
 def insert_session_chunks(
     conn,
     chunks: list[Chunk],
@@ -59,6 +70,7 @@ def insert_session_chunks(
     source_url: str,
     page_title: str,
     raw_content: str,
+    user_id: int | None = None,
 ) -> int:
     """
     Atomically insert one document + all session chunks (with pre-computed
@@ -71,6 +83,17 @@ def insert_session_chunks(
     so a failed embed never leaves orphaned NULL-vector rows in chunks.
     """
     with conn.cursor() as cur:
+        # Pre-check: check if URL was already ingested into this session
+        cur.execute(
+            "SELECT 1 FROM chunks WHERE session_id = %s AND source_url = %s LIMIT 1",
+            (session_id, source_url),
+        )
+        if cur.fetchone() is not None:
+            raise _AlreadyIngestedError(
+                f"This URL has already been ingested into this session. "
+                f"Delete it first if you want to re-ingest."
+            )
+
         # 1. Insert document row — source_url used as filepath (unique per URL)
         cur.execute(
             """
@@ -86,6 +109,9 @@ def insert_session_chunks(
         doc_id = cur.fetchone()[0]
 
         # 2. Insert all chunks with embeddings in one batch
+        # ON CONFLICT DO NOTHING: if this exact (session_id, source_url, chunk_index)
+        # combo already exists, skip silently rather than crashing.
+        inserted_count = 0
         for chunk, dense, sparse in zip(chunks, dense_vecs, sparse_vecs):
             dense_list  = dense.tolist()
             sparse_json = sparse_to_jsonable(sparse)
@@ -94,6 +120,7 @@ def insert_session_chunks(
                 INSERT INTO chunks (
                     document_id,
                     session_id,
+                    user_id,
                     source_url,
                     page_title,
                     heading,
@@ -110,12 +137,15 @@ def insert_session_chunks(
                     %s, %s, %s, %s,
                     %s, %s, %s, %s,
                     %s, %s, %s, %s,
+                    %s,
                     %s::vector, %s::jsonb
-                );
+                )
+                ON CONFLICT DO NOTHING;
                 """,
                 (
                     doc_id,
                     session_id,
+                    user_id,
                     source_url,
                     page_title,
                     chunk.heading,
@@ -130,14 +160,28 @@ def insert_session_chunks(
                     psycopg2.extras.Json(sparse_json),
                 ),
             )
+            inserted_count += cur.rowcount  # rowcount == 0 when ON CONFLICT skipped
 
     conn.commit()
-    return len(chunks)
+
+    if inserted_count == 0:
+        logger.error(
+            f"[INGEST][ERROR] Insert failed unexpectedly: session_id={session_id}, "
+            f"source_url={source_url}, inserted_count=0 despite pre-check passing. "
+            f"Possible primary-key sequence desync or constraint conflict."
+        )
+        raise _InsertFailedUnexpectedlyError(
+            f"Failed to insert chunks into the database due to an unexpected conflict or sequence desync "
+            f"(session_id={session_id}, source_url={source_url})."
+        )
+
+    return inserted_count
 
 
 def ingest_url(
     url: str,
     session_id: str,
+    user_id: int | None = None,
     conn=None,
 ) -> dict:
     """
@@ -146,6 +190,7 @@ def ingest_url(
     Args:
         url:        The URL to ingest (arXiv abs/pdf URLs are normalized to /html/).
         session_id: Caller-generated UUID string for this Streamlit session.
+        user_id:    Optional user ID for multi-user session scoping.
         conn:       Optional existing psycopg2 connection. If None, a new one is
                     opened and closed within this call (standalone use).
 
@@ -213,6 +258,7 @@ def ingest_url(
             source_url=fetched["url"],
             page_title=fetched["title"],
             raw_content=fetched["markdown"],
+            user_id=user_id,
         )
 
         result["n_chunks"] = n
@@ -227,6 +273,16 @@ def ingest_url(
         conn.rollback()
         result["error"]      = str(e)
         result["error_type"] = "permanent"
+
+    except _AlreadyIngestedError as e:
+        # No rollback needed — nothing was written
+        result["error"]      = str(e)
+        result["error_type"] = "already_exists"
+
+    except _InsertFailedUnexpectedlyError as e:
+        conn.rollback()
+        result["error"]      = str(e)
+        result["error_type"] = "insert_failed_unexpectedly"
 
     except Exception as e:
         conn.rollback()
@@ -243,6 +299,7 @@ def ingest_url(
 def ingest_urls(
     urls: list[str],
     session_id: str,
+    user_id: int | None = None,
 ) -> dict:
     """
     Batch orchestrator: calls ingest_url() for each URL, isolating per-URL failures.
@@ -259,7 +316,7 @@ def ingest_urls(
     """
     ingested, failed = [], []
     for url in urls:
-        result = ingest_url(url, session_id=session_id)
+        result = ingest_url(url, session_id=session_id, user_id=user_id)
         if result["status"] == "ok":
             ingested.append(result)
         else:

@@ -1,262 +1,657 @@
 """
 Streamlit Web Interface for RAG Capstone — Kora.
 
-Features:
-1. JWT Auth Gate (Login with username/password, logout).
-2. Session & Document Selection (Grounding Papers or custom sessions).
-3. On-Demand URL Ingestion (Ingest web documentation/papers into dedicated sessions).
-4. Interactive Citation-Backed Q&A (Full retrieval + reranking + generation pipeline).
-5. Soft Refusal Display (Surfaces out-of-scope/unanswerable questions as clear informational alerts).
+Redesigned with a flat, minimal, card-based design system.
+Light/dark theme follows OS @media preference automatically.
+All data is real — no hardcoded placeholders.
 """
 import os
+import sys
+from pathlib import Path
 import json
+import base64
 import uuid
+import datetime
 import requests
 import streamlit as st
+import streamlit.components.v1 as components
 
-API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
+# Ensure repository root is on sys.path so `import src...` succeeds under Streamlit
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+API_BASE_URL    = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
 SESSION_MAP_PATH = "eval/session_map.json"
 
+# ─────────────────────────────────────────────────────────────────────────────
+# PAGE CONFIG
+# ─────────────────────────────────────────────────────────────────────────────
 st.set_page_config(
     page_title="Kora",
-    page_icon="🔷",
+    page_icon="⚗",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-# ── Custom CSS Styling ─────────────────────────────────────────────────────────
-st.markdown(
-    """
-    <style>
-    /* ── Font stack ── */
-    html, body, [class*="css"] {
-        font-family: -apple-system, "Segoe UI", "Inter", "Helvetica Neue", Arial, sans-serif;
-    }
-
-    /* ── Page background: deep charcoal, not pure black ── */
-    .stApp {
-        background-color: #0f1117;
-    }
-
-    /* ── Main header: wordmark ── */
-    .kora-wordmark {
-        font-size: 2rem;
-        font-weight: 700;
-        letter-spacing: -0.03em;
-        color: #e2e8f0;
-        margin-bottom: 0.1rem;
-        line-height: 1.15;
-    }
-    .kora-wordmark span.accent {
-        color: #6366f1;   /* indigo-500 */
-    }
-
-    /* ── Sub-header: refined tagline ── */
-    .kora-tagline {
-        font-size: 0.88rem;
-        color: #94a3b8;   /* slate-400 — muted secondary text */
-        margin-bottom: 0.4rem;
-        font-weight: 400;
-        letter-spacing: 0.01em;
-    }
-
-    /* ── Tech descriptor line ── */
-    .kora-tech-badge {
-        display: inline-block;
-        font-size: 0.77rem;
-        font-weight: 500;
-        color: #6366f1;
-        background: rgba(99, 102, 241, 0.10);
-        border: 1px solid rgba(99, 102, 241, 0.22);
-        border-radius: 4px;
-        padding: 0.18rem 0.55rem;
-        margin-bottom: 1.2rem;
-        letter-spacing: 0.02em;
-    }
-
-    /* ── Session scope badge ── */
-    .session-badge {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.35rem;
-        padding: 0.28rem 0.7rem;
-        border-radius: 9999px;
-        background-color: rgba(99, 102, 241, 0.10);
-        border: 1px solid rgba(99, 102, 241, 0.22);
-        color: #818cf8;   /* indigo-400 */
-        font-size: 0.80rem;
-        font-weight: 600;
-        margin-bottom: 1.1rem;
-        letter-spacing: 0.01em;
-    }
-
-    /* ── Source citation box ── */
-    .source-box {
-        background-color: rgba(30, 41, 59, 0.6);
-        border-left: 3px solid #6366f1;
-        padding: 0.55rem 0.8rem;
-        margin-bottom: 0.45rem;
-        border-radius: 0 5px 5px 0;
-        font-size: 0.86rem;
-        color: #cbd5e1;
-    }
-
-    /* ── Refusal notice: calm, intentional — not a warning alarm ── */
-    .refusal-alert {
-        background-color: rgba(30, 27, 75, 0.45);
-        border-left: 3px solid #6366f1;
-        color: #c7d2fe;   /* indigo-200 */
-        padding: 0.8rem 1.05rem;
-        border-radius: 0 6px 6px 0;
-        margin: 0.75rem 0;
-        font-size: 0.9rem;
-        line-height: 1.55;
-    }
-    .refusal-alert strong {
-        display: block;
-        font-size: 0.78rem;
-        font-weight: 600;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
-        color: #818cf8;
-        margin-bottom: 0.35rem;
-    }
-
-    /* ── Login card ── */
-    .login-wordmark {
-        font-size: 2.4rem;
-        font-weight: 700;
-        letter-spacing: -0.04em;
-        color: #e2e8f0;
-        text-align: center;
-        margin-bottom: 0.15rem;
-    }
-    .login-wordmark span.accent { color: #6366f1; }
-    .login-subtitle {
-        text-align: center;
-        color: #64748b;
-        font-size: 0.90rem;
-        margin-bottom: 1.6rem;
-    }
-
-    /* ── Sidebar tweaks ── */
-    section[data-testid="stSidebar"] {
-        background-color: #13151f;
-    }
-    section[data-testid="stSidebar"] .stMarkdown p {
-        color: #94a3b8;
-        font-size: 0.85rem;
-    }
-
-    /* ── Muted caption text ── */
-    .stChatMessage .stCaption,
-    .stCaption {
-        color: #475569 !important;
-        font-size: 0.78rem !important;
-    }
-
-    /* ── Divider ── */
-    hr {
-        border-color: rgba(255, 255, 255, 0.06) !important;
-        margin: 0.8rem 0 !important;
-    }
-
-    /* ── Live stage progress label ── */
-    .stage-progress {
-        display: flex;
-        align-items: center;
-        gap: 0.65rem;
-        padding: 0.6rem 0.9rem;
-        background: rgba(99, 102, 241, 0.07);
-        border: 1px solid rgba(99, 102, 241, 0.18);
-        border-radius: 8px;
-        margin: 0.3rem 0;
-    }
-    .stage-label {
-        font-size: 0.88rem;
-        color: #a5b4fc;   /* indigo-300 */
-        font-weight: 500;
-        letter-spacing: 0.01em;
-    }
-    /* Three-dot bounce animation */
-    .stage-dots span {
-        display: inline-block;
-        width: 5px;
-        height: 5px;
-        border-radius: 50%;
-        background: #6366f1;
-        animation: dot-bounce 1.2s infinite ease-in-out;
-    }
-    .stage-dots span:nth-child(2) { animation-delay: 0.2s; }
-    .stage-dots span:nth-child(3) { animation-delay: 0.4s; }
-    @keyframes dot-bounce {
-        0%, 80%, 100% { transform: scale(0.6); opacity: 0.4; }
-        40%            { transform: scale(1.0); opacity: 1.0; }
-    }
-
-    /* ── Eval & Performance panel styling ── */
-    .eval-table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 0.80rem;
-        margin: 0.4rem 0;
-    }
-    .eval-table th {
-        text-align: left;
-        color: #94a3b8;
-        padding: 0.3rem 0.4rem;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-        font-weight: 600;
-    }
-    .eval-table td {
-        padding: 0.3rem 0.4rem;
-        color: #e2e8f0;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.04);
-    }
-    .eval-table td.num {
-        font-family: monospace;
-        text-align: right;
-    }
-    .eval-note {
-        font-size: 0.74rem;
-        color: #94a3b8;
-        line-height: 1.4;
-        margin-top: 0.35rem;
-        border-left: 2px solid #6366f1;
-        padding-left: 0.5rem;
-    }
-    .eval-stat-grid {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 0.4rem;
-        margin: 0.4rem 0;
-    }
-    .eval-stat-item {
-        background: rgba(15, 23, 42, 0.6);
-        padding: 0.45rem 0.6rem;
-        border-radius: 4px;
-        border: 1px solid rgba(255, 255, 255, 0.05);
-    }
-    .eval-stat-val {
-        font-size: 1.05rem;
-        font-weight: 700;
-        color: #818cf8;
-        font-family: monospace;
-    }
-    .eval-stat-lbl {
-        font-size: 0.70rem;
-        color: #64748b;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+# ── Beaker / Flask SVGs ──────────────────────────────────────────────────────
+BEAKER_SVG = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent);vertical-align:middle;"><path d="M10 2v7.31L4.19 19.46A2 2 0 0 0 5.89 22h12.22a2 2 0 0 0 1.7-2.54L14 9.31V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/></svg>'
+BEAKER_SVG_LG = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent);vertical-align:middle;"><path d="M10 2v7.31L4.19 19.46A2 2 0 0 0 5.89 22h12.22a2 2 0 0 0 1.7-2.54L14 9.31V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/></svg>'
+BEAKER_SVG_SM = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent);vertical-align:middle;margin-right:4px;"><path d="M10 2v7.31L4.19 19.46A2 2 0 0 0 5.89 22h12.22a2 2 0 0 0 1.7-2.54L14 9.31V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/></svg>'
 
 
-def load_grounding_sessions() -> dict[str, dict]:
-    """Load persistent grounding paper sessions from session_map.json if present."""
+# ─────────────────────────────────────────────────────────────────────────────
+# DESIGN SYSTEM — flat, card-based, OS light/dark
+# ─────────────────────────────────────────────────────────────────────────────
+st.markdown("""
+<style>
+/* ── Fonts ─────────────────────────────────────────────────────────────── */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+html, body, [class*="css"], .stApp {
+    font-family: 'Inter', -apple-system, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+    font-size: 15px;
+}
+
+/* ── CSS variables: light ───────────────────────────────────────────────── */
+:root {
+    --bg:           #f8f9fa;
+    --surface:      #ffffff;
+    --surface2:     #f1f3f5;
+    --border:       #e2e5ea;
+    --border2:      #ced4da;
+    --text:         #1a1d23;
+    --text2:        #4a5568;
+    --text3:        #8492a6;
+    --accent:       #2563eb;
+    --accent-faint: #eff6ff;
+    --accent-dim:   rgba(37, 99, 235, 0.12);
+    --success:      #16a34a;
+    --success-bg:   #f0fdf4;
+    --success-border: #bbf7d0;
+    --amber:        #d97706;
+    --amber-bg:     #fffbeb;
+    --amber-border: #fde68a;
+    --error:        #dc2626;
+    --error-bg:     #fef2f2;
+    --sidebar-bg:   #f1f3f5;
+    --nav-active:   #eff6ff;
+    --nav-active-border: #bfdbfe;
+    --shadow:       0 1px 3px rgba(0,0,0,.08), 0 1px 2px rgba(0,0,0,.04);
+    --radius-sm:    6px;
+    --radius-md:    12px;
+    --radius-pill:  9999px;
+}
+
+/* ── CSS variables: dark ────────────────────────────────────────────────── */
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg:           #0f1117;
+        --surface:      #1a1d27;
+        --surface2:     #23263a;
+        --border:       #2d3148;
+        --border2:      #3d4166;
+        --text:         #e8eaf2;
+        --text2:        #94a3b8;
+        --text3:        #64748b;
+        --accent:       #3b82f6;
+        --accent-faint: rgba(59, 130, 246, 0.08);
+        --accent-dim:   rgba(59, 130, 246, 0.15);
+        --success:      #22c55e;
+        --success-bg:   rgba(34, 197, 94, 0.1);
+        --success-border: rgba(34, 197, 94, 0.25);
+        --amber:        #f59e0b;
+        --amber-bg:     rgba(245, 158, 11, 0.1);
+        --amber-border: rgba(245, 158, 11, 0.25);
+        --error:        #f87171;
+        --error-bg:     rgba(248, 113, 113, 0.1);
+        --sidebar-bg:   #13151f;
+        --nav-active:   rgba(59, 130, 246, 0.12);
+        --nav-active-border: rgba(59, 130, 246, 0.3);
+        --shadow:       0 1px 3px rgba(0,0,0,.3);
+    }
+}
+
+/* ── Streamlit overrides ─────────────────────────────────────────────────── */
+.stApp { background-color: var(--bg); color: var(--text); }
+
+/* Sidebar */
+section[data-testid="stSidebar"] {
+    background-color: var(--sidebar-bg) !important;
+    border-right: 1px solid var(--border) !important;
+    display: block !important;
+    visibility: visible !important;
+}
+section[data-testid="stSidebar"] > div { padding: 1rem 0.75rem; }
+
+/* Keep Streamlit header transparent and accessible for sidebar collapse/expand controls */
+header[data-testid="stHeader"] {
+    background: transparent !important;
+    display: flex !important;
+    visibility: visible !important;
+    height: 3rem !important;
+    z-index: 100 !important;
+}
+
+/* Ensure sidebar collapse/expand button is always visible and styled */
+[data-testid="stSidebarCollapseButton"],
+[data-testid="collapsedControl"] {
+    display: flex !important;
+    visibility: visible !important;
+    z-index: 1000 !important;
+    color: var(--text) !important;
+    background-color: var(--surface) !important;
+    border: 1px solid var(--border2) !important;
+    border-radius: var(--radius-sm) !important;
+    padding: 0.25rem !important;
+}
+
+div[data-testid="stDecoration"] { display: none !important; }
+.block-container { padding-top: 1.5rem !important; }
+
+/* Input fields */
+.stTextInput input, .stTextArea textarea {
+    background-color: var(--surface) !important;
+    border: 1px solid var(--border2) !important;
+    border-radius: var(--radius-sm) !important;
+    color: var(--text) !important;
+    padding: 0.5rem 0.75rem !important;
+    font-size: 0.9rem !important;
+    transition: border-color .15s;
+}
+.stTextInput input:focus, .stTextArea textarea:focus {
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 3px var(--accent-dim) !important;
+    outline: none !important;
+}
+
+/* Remove browser's native password reveal/clear eye icon that pops up on focus/typing (Edge / Windows Chromium) */
+input::-ms-reveal,
+input::-ms-clear,
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+}
+input::-webkit-credentials-auto-fill-button {
+    visibility: hidden !important;
+    display: none !important;
+    pointer-events: none !important;
+}
+
+.stTextInput label, .stTextArea label {
+    color: var(--text2) !important;
+    font-size: 0.83rem !important;
+    font-weight: 500 !important;
+    margin-bottom: 0.3rem !important;
+}
+
+/* Chat input */
+.stChatInput textarea {
+    background-color: var(--surface) !important;
+    border: 1px solid var(--border2) !important;
+    border-radius: var(--radius-pill) !important;
+    color: var(--text) !important;
+    padding-left: 1.25rem !important;
+}
+.stChatInput textarea:focus {
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 3px var(--accent-dim) !important;
+}
+
+/* Hide floating "Press Enter to submit" tooltip */
+[data-testid="InputInstructions"] {
+    display: none !important;
+}
+
+/* Primary buttons → pill style */
+.stButton > button[kind="primary"], .stFormSubmitButton > button {
+    background-color: var(--accent) !important;
+    color: #fff !important;
+    border: none !important;
+    border-radius: var(--radius-pill) !important;
+    padding: 0.55rem 1.4rem !important;
+    font-weight: 600 !important;
+    font-size: 0.9rem !important;
+    letter-spacing: 0.01em !important;
+    transition: opacity .15s, transform .1s !important;
+    cursor: pointer !important;
+}
+.stButton > button[kind="primary"]:hover, .stFormSubmitButton > button:hover {
+    opacity: 0.88 !important;
+    transform: translateY(-1px) !important;
+}
+
+/* Secondary / default buttons → pill outline */
+.stButton > button[kind="secondary"], .stButton > button:not([kind]) {
+    background-color: transparent !important;
+    color: var(--text2) !important;
+    border: 1px solid var(--border2) !important;
+    border-radius: var(--radius-pill) !important;
+    padding: 0.45rem 1.1rem !important;
+    font-size: 0.88rem !important;
+    font-weight: 500 !important;
+    transition: border-color .15s, background .15s !important;
+}
+.stButton > button[kind="secondary"]:hover, .stButton > button:not([kind]):hover {
+    border-color: var(--accent) !important;
+    color: var(--accent) !important;
+    background-color: var(--accent-faint) !important;
+}
+
+/* ── Sidebar vertical navigation buttons ─────────────────────────────────── */
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] {
+    margin-bottom: 0.3rem !important;
+}
+
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button {
+    width: 100% !important;
+    min-height: 2.65rem !important;
+    height: 2.65rem !important;
+    border-radius: 10px !important;
+    padding: 0.55rem 0.95rem !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    text-align: left !important;
+    font-size: 0.88rem !important;
+    font-weight: 500 !important;
+    letter-spacing: -0.01em !important;
+    transition: all 0.16s cubic-bezier(0.4, 0, 0.2, 1) !important;
+    box-sizing: border-box !important;
+}
+
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button div[data-testid="stMarkdownContainer"] {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    width: 100% !important;
+    text-align: left !important;
+}
+
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button p {
+    margin: 0 !important;
+    font-size: 0.88rem !important;
+    font-weight: 500 !important;
+    letter-spacing: -0.01em !important;
+    line-height: 1.2 !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 0.65rem !important;
+}
+
+/* Inactive button: clean surface with subtle border */
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button[kind="secondary"],
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button:not([kind="primary"]) {
+    background-color: var(--surface) !important;
+    color: var(--text2) !important;
+    border: 1px solid var(--border) !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04) !important;
+}
+
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button[kind="secondary"]:hover,
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button:not([kind="primary"]):hover {
+    background-color: var(--surface2) !important;
+    color: var(--text) !important;
+    border-color: var(--border2) !important;
+    transform: translateY(-1px) !important;
+    box-shadow: 0 3px 6px rgba(0, 0, 0, 0.08) !important;
+}
+
+/* Active button: rich accent fill with subtle glow and crisp text */
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button[kind="primary"] {
+    background: linear-gradient(135deg, var(--accent) 0%, #1d4ed8 100%) !important;
+    color: #ffffff !important;
+    border: 1px solid rgba(255, 255, 255, 0.22) !important;
+    font-weight: 600 !important;
+    box-shadow: 0 3px 10px var(--accent-dim), 0 1px 3px rgba(0, 0, 0, 0.12) !important;
+}
+
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button[kind="primary"] p {
+    color: #ffffff !important;
+    font-weight: 600 !important;
+}
+
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button[kind="primary"]:hover {
+    opacity: 0.95 !important;
+    transform: translateY(-1px) !important;
+    box-shadow: 0 5px 14px var(--accent-dim), 0 2px 4px rgba(0, 0, 0, 0.16) !important;
+}
+
+/* Selectbox */
+.stSelectbox select, [data-baseweb="select"] {
+    background-color: var(--surface) !important;
+    border: 1px solid var(--border2) !important;
+    border-radius: var(--radius-sm) !important;
+    color: var(--text) !important;
+    font-size: 0.88rem !important;
+}
+
+/* Slider */
+.stSlider [data-testid="stSliderThumb"] { background: var(--accent) !important; }
+.stSlider [data-testid="stSliderTrack"] > div:first-child { background: var(--accent) !important; }
+
+/* Divider */
+hr { border-color: var(--border) !important; margin: 0.75rem 0 !important; }
+
+/* Captions */
+.stCaption, .stChatMessage .stCaption {
+    color: var(--text3) !important;
+    font-size: 0.78rem !important;
+}
+
+/* Expander */
+details summary {
+    color: var(--text2) !important;
+    font-size: 0.85rem !important;
+    font-weight: 500 !important;
+}
+details[open] { border: 1px solid var(--border) !important; border-radius: var(--radius-sm) !important; }
+
+/* Alert / info boxes */
+.stAlert { border-radius: var(--radius-sm) !important; }
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 3px; }
+
+/* ── Component classes ───────────────────────────────────────────────────── */
+
+/* Card */
+.card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 1.1rem 1.25rem;
+    box-shadow: var(--shadow);
+}
+.card-sm {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 0.7rem 0.9rem;
+}
+
+/* Pill badge */
+.badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.22rem 0.65rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.76rem;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+}
+.badge-accent {
+    background: var(--accent-dim);
+    color: var(--accent);
+    border: 1px solid rgba(59,130,246,.25);
+}
+.badge-success {
+    background: var(--success-bg);
+    color: var(--success);
+    border: 1px solid var(--success-border);
+}
+.badge-amber {
+    background: var(--amber-bg);
+    color: var(--amber);
+    border: 1px solid var(--amber-border);
+}
+.badge-muted {
+    background: var(--surface2);
+    color: var(--text3);
+    border: 1px solid var(--border);
+}
+
+/* Metric card (sidebar stats) */
+.metric-card {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 0.6rem 0.75rem;
+}
+.metric-val {
+    font-size: 1.3rem;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+}
+.metric-lbl {
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--text3);
+    margin-top: 0.15rem;
+    letter-spacing: 0.02em;
+}
+
+/* Pill button (HTML, not Streamlit widget) */
+.pill-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.4rem 1rem;
+    background: transparent;
+    border: 1px solid var(--border2);
+    border-radius: var(--radius-pill);
+    color: var(--text2);
+    font-size: 0.83rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color .15s, color .15s;
+    text-decoration: none;
+}
+.pill-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+/* Nav item (sidebar) */
+.nav-item {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.55rem 0.75rem;
+    border-radius: var(--radius-sm);
+    color: var(--text2);
+    font-size: 0.88rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background .12s, color .12s;
+    margin: 0.1rem 0;
+    border: 1px solid transparent;
+}
+.nav-item:hover { background: var(--surface); color: var(--text); }
+.nav-item.active {
+    background: var(--nav-active);
+    color: var(--accent);
+    border-color: var(--nav-active-border);
+    font-weight: 600;
+}
+
+/* Wordmark */
+.wordmark {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--text);
+    letter-spacing: -0.02em;
+    padding: 0.5rem 0.2rem 0.75rem;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 0.5rem;
+}
+.wordmark .dot { color: var(--accent); }
+
+/* Section label */
+.section-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text3);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    margin: 0.9rem 0 0.4rem;
+    padding: 0 0.1rem;
+}
+
+/* Source card (under assistant message) */
+.source-card {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 0.55rem 0.8rem;
+    font-size: 0.82rem;
+    line-height: 1.4;
+}
+.source-card-title { font-weight: 600; color: var(--text); margin-bottom: 0.15rem; }
+.source-card-meta  { color: var(--text3); font-size: 0.75rem; }
+
+/* Refusal notice */
+.refusal-notice {
+    background: var(--accent-faint);
+    border: 1px solid rgba(59,130,246,.2);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius-sm);
+    padding: 0.75rem 1rem;
+    color: var(--text2);
+    font-size: 0.88rem;
+    line-height: 1.55;
+}
+.refusal-notice strong { display: block; color: var(--accent); font-size: 0.75rem; letter-spacing: .04em; text-transform: uppercase; margin-bottom: 0.3rem; }
+
+/* Stage progress (three-dot) */
+.stage-progress {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.55rem 0.85rem;
+    background: var(--accent-faint);
+    border: 1px solid var(--accent-dim);
+    border-radius: var(--radius-sm);
+}
+.stage-label { font-size: 0.86rem; color: var(--text2); font-weight: 500; }
+.stage-dots span {
+    display: inline-block;
+    width: 5px; height: 5px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: dot-bounce 1.2s infinite ease-in-out;
+}
+.stage-dots span:nth-child(2) { animation-delay: .2s; }
+.stage-dots span:nth-child(3) { animation-delay: .4s; }
+@keyframes dot-bounce {
+    0%,80%,100% { transform: scale(.55); opacity: .35; }
+    40%          { transform: scale(1);   opacity: 1;   }
+}
+
+/* Login page */
+.login-wrap {
+    max-width: 400px;
+    margin: 3.5rem auto 0;
+}
+div[data-testid="stForm"] {
+    background: var(--surface) !important;
+    border: 1px solid var(--border) !important;
+    border-radius: var(--radius-md) !important;
+    padding: 2.25rem 2.25rem 1.85rem !important;
+    box-shadow: var(--shadow) !important;
+}
+.login-heading { font-size: 1.75rem; font-weight: 700; color: var(--text); margin: 0.85rem 0 0.2rem; }
+.login-sub     { font-size: 0.88rem; color: var(--text3); margin-bottom: 1.5rem; }
+.jwt-note {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.78rem;
+    color: var(--text3);
+    margin: 0.6rem 0 1.1rem;
+}
+
+/* Ingest drop zone */
+.drop-zone {
+    border: 2px dashed var(--border2);
+    border-radius: var(--radius-md);
+    padding: 2.5rem 1.5rem;
+    text-align: center;
+    background: var(--surface);
+    transition: border-color .2s;
+}
+.drop-zone:hover { border-color: var(--accent); }
+.drop-zone-icon { font-size: 2rem; color: var(--text3); margin-bottom: 0.6rem; }
+.drop-zone-title { font-size: 1rem; font-weight: 600; color: var(--text); margin-bottom: 0.25rem; }
+.drop-zone-sub   { font-size: 0.82rem; color: var(--text3); }
+
+/* Source row (ingest page) */
+.source-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.8rem 0.9rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    margin-bottom: 0.5rem;
+}
+.source-row-icon { color: var(--accent); font-size: 1.1rem; flex-shrink: 0; }
+.source-row-info { flex: 1; min-width: 0; }
+.source-row-name { font-weight: 600; font-size: 0.88rem; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.source-row-meta { font-size: 0.76rem; color: var(--text3); margin-top: 0.1rem; }
+
+/* Eval table */
+.eval-tbl { width: 100%; border-collapse: collapse; font-size: 0.79rem; margin: 0.3rem 0; }
+.eval-tbl th { color: var(--text3); text-align: left; padding: 0.25rem 0.35rem; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 0.72rem; letter-spacing: .04em; text-transform: uppercase; }
+.eval-tbl td { padding: 0.3rem 0.35rem; color: var(--text2); border-bottom: 1px solid var(--border); }
+.eval-tbl td.num { font-variant-numeric: tabular-nums; text-align: right; color: var(--text); font-weight: 600; }
+
+/* Error inline */
+.inline-error {
+    font-size: 0.82rem;
+    color: var(--error);
+    margin-top: 0.4rem;
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+}
+</style>
+""", unsafe_allow_html=True)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# DATA & ERROR HELPERS
+# ─────────────────────────────────────────────────────────────────────────────
+def _parse_error_detail(resp: requests.Response, default: str = "Error occurred") -> str:
+    """Safely extract error message from response body, handling strings, lists, or plain text."""
+    try:
+        data = resp.json()
+        if isinstance(data, dict):
+            detail = data.get("detail")
+            if isinstance(detail, str) and detail.strip():
+                return detail.strip()
+            elif isinstance(detail, list):
+                # FastAPI Pydantic validation error format: [{"loc": ..., "msg": ..., "type": ...}]
+                msgs = [d.get("msg", str(d)) for d in detail if isinstance(d, dict)]
+                if msgs:
+                    return "; ".join(msgs)
+                return str(detail)
+            elif detail is not None:
+                return str(detail)
+            elif "error" in data:
+                err = data["error"]
+                if isinstance(err, str):
+                    return err
+                return str(err)
+    except Exception:
+        pass
+    if resp.text and len(resp.text.strip()) < 300:
+        return resp.text.strip()
+    return default
+
+
+def load_grounding_sessions() -> dict:
     if os.path.exists(SESSION_MAP_PATH):
         try:
             with open(SESSION_MAP_PATH, "r", encoding="utf-8") as f:
@@ -266,135 +661,395 @@ def load_grounding_sessions() -> dict[str, dict]:
     return {}
 
 
-def load_eval_results() -> dict:
-    """Read pre-computed benchmark results from eval/results/*.json."""
-    results = {"p5_retrieval": None, "p6_session": None}
-    
-    # P5 Base Retrieval Metrics
-    retrieval_path = "eval/results/retrieval_metrics.json"
-    if os.path.exists(retrieval_path):
-        try:
-            with open(retrieval_path, "r", encoding="utf-8") as f:
-                r_data = json.load(f)
-                results["p5_retrieval"] = {
-                    "pre": {
-                        "recall": float(r_data.get("pre_rerank", {}).get("mean_recall_at_k", 0.88)),
-                        "mrr": float(r_data.get("pre_rerank", {}).get("mrr", 0.73)),
-                        "ndcg": float(r_data.get("pre_rerank", {}).get("mean_ndcg_at_k", 0.758)),
-                    },
-                    "post": {
-                        "recall": float(r_data.get("post_rerank", {}).get("mean_recall_at_k", 0.88)),
-                        "mrr": float(r_data.get("post_rerank", {}).get("mrr", 0.70)),
-                        "ndcg": float(r_data.get("post_rerank", {}).get("mean_ndcg_at_k", 0.737)),
-                    },
-                }
-        except Exception:
-            pass
+# Sentinel — distinguishes a genuinely missing / unparseable metric from a
+# real zero value.  Any metric card whose value is _MISSING renders as an
+# explicit "unavailable" state rather than showing 0.00 / 0%.
+_MISSING = object()
 
-    # P6 Grounding-Paper Session Metrics
-    session_path = "eval/results/session_metrics_rerank_on.json"
-    if os.path.exists(session_path):
+_RETRIEVAL_PATH = "eval/results/retrieval_metrics.json"
+_SESSION_PATH   = "eval/results/session_metrics_rerank_on.json"
+
+
+def _fmt_mtime(path: str) -> str:
+    """Return file mtime as 'DD Mon YYYY', e.g. '26 Aug 2026'."""
+    ts = os.path.getmtime(path)
+    return datetime.datetime.fromtimestamp(ts).strftime("%d %b %Y")
+
+
+def load_eval_results() -> dict:
+    """
+    Read pre-computed benchmark results from eval/results/*.json.
+
+    Returns a dict with keys:
+      p5_retrieval  – retrieval benchmark metrics (or None if file missing/broken)
+      p6_session    – session faithfulness metrics (or None if file missing/broken)
+      as_of         – 'DD Mon YYYY' string from the older of the two file mtimes
+                      (conservative staleness date); None if no files found
+      errors        – list of human-readable error strings logged during loading
+    """
+    results: dict = {"p5_retrieval": None, "p6_session": None, "as_of": None, "errors": []}
+    mtimes: list[str] = []
+
+    # ── P5 Base Retrieval Metrics ─────────────────────────────────────────────
+    if not os.path.exists(_RETRIEVAL_PATH):
+        msg = f"[eval] retrieval metrics file not found: {_RETRIEVAL_PATH}"
+        print(msg)
+        results["errors"].append(msg)
+    else:
         try:
-            with open(session_path, "r", encoding="utf-8") as f:
-                s_data = json.load(f)
-                rows = s_data.get("rows", [])
-                pos_rows = [r for r in rows if not r.get("negative")]
-                pos_ans = [r for r in pos_rows if (r.get("faithfulness") or 0.0) > 0.0]
-                ans_faithfulness = (
+            mtimes.append(_fmt_mtime(_RETRIEVAL_PATH))
+            with open(_RETRIEVAL_PATH, "r", encoding="utf-8") as f:
+                r = json.load(f)
+
+            def _get_metric(section_key: str, field_key: str) -> float:
+                """Raise KeyError with a clear message if the key is absent."""
+                section = r.get(section_key)
+                if section is None:
+                    raise KeyError(f"Missing section '{section_key}' in {_RETRIEVAL_PATH}")
+                if field_key not in section:
+                    raise KeyError(f"Missing field '{field_key}' in section '{section_key}' of {_RETRIEVAL_PATH}")
+                return float(section[field_key])
+
+            results["p5_retrieval"] = {
+                "pre": {
+                    "recall": _get_metric("pre_rerank", "mean_recall_at_k"),
+                    "mrr":    _get_metric("pre_rerank", "mrr"),
+                    "ndcg":   _get_metric("pre_rerank", "mean_ndcg_at_k"),
+                },
+                "post": {
+                    "recall": _get_metric("post_rerank", "mean_recall_at_k"),
+                    "mrr":    _get_metric("post_rerank", "mrr"),
+                    "ndcg":   _get_metric("post_rerank", "mean_ndcg_at_k"),
+                },
+            }
+        except Exception as exc:
+            msg = f"[eval] failed to load retrieval metrics: {exc}"
+            print(msg)
+            results["errors"].append(msg)
+            results["p5_retrieval"] = None
+
+    # ── P6 Session Faithfulness Metrics ──────────────────────────────────────
+    if not os.path.exists(_SESSION_PATH):
+        msg = f"[eval] session metrics file not found: {_SESSION_PATH}"
+        print(msg)
+        results["errors"].append(msg)
+    else:
+        try:
+            mtimes.append(_fmt_mtime(_SESSION_PATH))
+            with open(_SESSION_PATH, "r", encoding="utf-8") as f:
+                s = json.load(f)
+
+            rows     = s.get("rows", [])
+            pos_rows = [r for r in rows if not r.get("negative")]
+            pos_ans  = [r for r in pos_rows if (r.get("faithfulness") or 0.0) > 0.0]
+
+            if "mean_faithfulness" not in s:
+                raise KeyError(f"Missing key 'mean_faithfulness' in {_SESSION_PATH}")
+            if "refusal_rate" not in s:
+                raise KeyError(f"Missing key 'refusal_rate' in {_SESSION_PATH}")
+
+            results["p6_session"] = {
+                "n_total":               s.get("n_total", len(rows)),
+                "n_positive":            s.get("n_positive", len(pos_rows)),
+                "n_negative":            s.get("n_negative", 0),
+                "refusal_rate":          float(s["refusal_rate"]),
+                "pos_answered":          len(pos_ans),
+                "answered_faithfulness": (
                     sum(r["faithfulness"] for r in pos_ans) / len(pos_ans)
-                    if pos_ans else 0.860
-                )
-                results["p6_session"] = {
-                    "n_total": s_data.get("n_total", 19),
-                    "n_positive": s_data.get("n_positive", 15),
-                    "n_negative": s_data.get("n_negative", 4),
-                    "refusal_rate": float(s_data.get("refusal_rate", 1.0)),
-                    "pos_answered": len(pos_ans),
-                    "answered_faithfulness": ans_faithfulness,
-                    "blended_faithfulness": float(s_data.get("mean_faithfulness", 0.803)),
-                }
-        except Exception:
-            pass
+                    if pos_ans else _MISSING
+                ),
+                "blended_faithfulness":  float(s["mean_faithfulness"]),
+            }
+        except Exception as exc:
+            msg = f"[eval] failed to load session metrics: {exc}"
+            print(msg)
+            results["errors"].append(msg)
+            results["p6_session"] = None
+
+    # ── Staleness date: use the older of the two file mtimes ─────────────────
+    if mtimes:
+        results["as_of"] = min(mtimes)   # min = earlier date string (lexicographic for 'DD Mon YYYY' is unreliable, use timestamp)
+        # Re-derive properly using timestamps so comparison is unambiguous
+        raw_times = []
+        if os.path.exists(_RETRIEVAL_PATH):
+            raw_times.append(os.path.getmtime(_RETRIEVAL_PATH))
+        if os.path.exists(_SESSION_PATH):
+            raw_times.append(os.path.getmtime(_SESSION_PATH))
+        if raw_times:
+            oldest_ts = min(raw_times)
+            results["as_of"] = datetime.datetime.fromtimestamp(oldest_ts).strftime("%d %b %Y")
 
     return results
 
 
+def load_custom_sessions(grounding_ids: set) -> dict:
+    out = {}
+    # 1. First attempt: fetch through API if authenticated
+    token = st.session_state.get("access_token")
+    if token:
+        try:
+            resp = requests.get(
+                f"{API_BASE_URL}/sessions",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=4,
+            )
+            if resp.status_code == 200:
+                data = resp.json().get("sessions", [])
+                for s in data:
+                    sid = str(s.get("session_id") or "")
+                    if not sid or sid in grounding_ids:
+                        continue
+                    display = s.get("title") or s.get("filepath") or f"Session {sid[:8]}"
+                    count = s.get("chunk_count", 0)
+                    out[sid] = {
+                        "session_id":   sid,
+                        "title":        display,
+                        "chunk_count":  count,
+                        "source_urls":  s.get("source_urls", []),
+                        "label":        f"{display[:30]}{'…' if len(display)>30 else ''} ({count} chunks)",
+                    }
+                if out:
+                    return out
+        except Exception as api_exc:
+            print(f"[UI] API /sessions fetch failed, falling back to DB: {api_exc}", flush=True)
+
+    # 2. Fallback: direct PostgreSQL connection (user-scoped)
+    try:
+        from src.retrieve.hybrid_retriever import get_connection
+        conn = get_connection()
+        username = st.session_state.get("username")
+        with conn.cursor() as cur:
+            user_id = -1
+            if username:
+                cur.execute("SELECT id FROM users WHERE username = %s;", (username,))
+                urow = cur.fetchone()
+                if urow:
+                    user_id = urow[0]
+
+            cur.execute("""
+                SELECT session_id, COUNT(*) AS chunk_count,
+                       MIN(doc_title) AS sample_title, MIN(filepath) AS sample_filepath,
+                       array_agg(DISTINCT source_url) FILTER (WHERE source_url IS NOT NULL) AS source_urls
+                FROM chunks
+                WHERE session_id IS NOT NULL
+                  AND user_id = %s
+                GROUP BY session_id
+                ORDER BY MIN(id) ASC;
+            """, (user_id,))
+            rows = cur.fetchall()
+        conn.close()
+        for sid_raw, count, title, fpath, surls in rows:
+            sid = str(sid_raw)
+            if sid in grounding_ids:
+                continue
+            display = title or fpath or f"Session {sid[:8]}"
+            out[sid] = {
+                "session_id":   sid,
+                "title":        display,
+                "chunk_count":  count,
+                "source_urls":  surls or [],
+                "label":        f"{display[:30]}{'…' if len(display)>30 else ''} ({count} chunks)",
+            }
+    except Exception as exc:
+        print(f"[UI] Error loading custom sessions from DB: {exc}", flush=True)
+
+    # 3. In-memory overlay for current ingest session to ensure immediate dropdown visibility
+    cur_ingest_sid = st.session_state.get("ingest_session_id")
+    cur_sources = st.session_state.get("ingest_sources", [])
+    indexed_sources = [s for s in cur_sources if s.get("status") == "indexed"]
+    if cur_ingest_sid and indexed_sources and cur_ingest_sid not in out:
+        # Prefer user-defined corpus label; fall back to first document title
+        user_label = (st.session_state.get("ingest_corpus_label") or "").strip()
+        first_title = user_label or indexed_sources[0].get("title") or indexed_sources[0].get("url") or f"Session {cur_ingest_sid[:8]}"
+        total_chunks = sum(s.get("n_chunks", 0) for s in indexed_sources)
+        out[cur_ingest_sid] = {
+            "session_id":   cur_ingest_sid,
+            "title":        first_title,
+            "chunk_count":  total_chunks,
+            "source_urls":  [s.get("url") for s in indexed_sources if s.get("url")],
+            "label":        f"{first_title[:30]}{'…' if len(first_title)>30 else ''} ({total_chunks} chunks)",
+        }
+
+    return out
+
+
 def load_corpus_summary() -> dict | None:
-    """Fetch chunk and session counts directly from database if available."""
     try:
         from src.retrieve.hybrid_retriever import get_connection
         conn = get_connection()
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT 
-                    COUNT(*) FILTER (WHERE session_id IS NULL) AS base_chunks,
-                    COUNT(*) FILTER (WHERE session_id IS NOT NULL) AS session_chunks,
-                    COUNT(DISTINCT session_id) FILTER (WHERE session_id IS NOT NULL) AS active_sessions
+                SELECT COUNT(*) FILTER (WHERE session_id IS NULL),
+                       COUNT(*) FILTER (WHERE session_id IS NOT NULL),
+                       COUNT(DISTINCT session_id) FILTER (WHERE session_id IS NOT NULL)
                 FROM chunks;
             """)
             row = cur.fetchone()
-            conn.close()
-            return {
-                "base_chunks": row[0] or 0,
-                "session_chunks": row[1] or 0,
-                "total_chunks": (row[0] or 0) + (row[1] or 0),
-                "active_sessions": row[2] or 0,
-            }
+        conn.close()
+        return {
+            "base_chunks":     row[0] or 0,
+            "session_chunks":  row[1] or 0,
+            "total_chunks":    (row[0] or 0) + (row[1] or 0),
+            "active_sessions": row[2] or 0,
+        }
     except Exception:
         return None
 
 
-def load_custom_sessions(grounding_session_ids: set[str]) -> dict[str, dict]:
-    """Load persistent custom-ingested sessions directly from the database."""
-    try:
-        from src.retrieve.hybrid_retriever import get_connection
-        conn = get_connection()
-        with conn.cursor() as cur:
-            cur.execute("""
-                SELECT 
-                    session_id, 
-                    COUNT(*) as chunk_count,
-                    MIN(doc_title) as sample_title,
-                    MIN(filepath) as sample_filepath
-                FROM chunks 
-                WHERE session_id IS NOT NULL
-                GROUP BY session_id
-                ORDER BY MIN(id) ASC;
-            """)
-            rows = cur.fetchall()
-            conn.close()
+def render_copy_button(text: str, key: str):
+    escaped_json = json.dumps(text)
+    html_code = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+    <meta charset="utf-8">
+    <style>
+      html, body {{
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent !important;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }}
+      .copy-btn {{
+        width: 38px;
+        height: 38px;
+        min-width: 38px;
+        min-height: 38px;
+        box-sizing: border-box;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 8px;
+        color: #f1f5f9;
+        cursor: pointer;
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: all 0.15s ease-in-out;
+        outline: none;
+      }}
+      .copy-btn:hover {{
+        color: #ffffff;
+        border-color: rgba(255, 255, 255, 0.45);
+        background: rgba(255, 255, 255, 0.10);
+      }}
+      .copy-btn:active {{
+        transform: scale(0.96);
+      }}
+      .copy-btn.copied {{
+        color: #22c55e !important;
+        border-color: rgba(34, 197, 94, 0.6) !important;
+        background: rgba(34, 197, 94, 0.14) !important;
+      }}
+    </style>
+    </head>
+    <body>
+      <button class="copy-btn" id="{key}" title="Copy answer">
+        <svg id="icon-copy" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="9" y="9" width="13" height="13" rx="2.5" ry="2.5"></rect>
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+        </svg>
+        <svg id="icon-check" style="display:none;" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="20 6 9 17 4 12"></polyline>
+        </svg>
+      </button>
+      <script id="copy-data" type="application/json">{escaped_json}</script>
+      <script>
+        (function() {{
+          const btn = document.getElementById('{key}');
+          const iconCopy = document.getElementById('icon-copy');
+          const iconCheck = document.getElementById('icon-check');
+          const dataEl = document.getElementById('copy-data');
+          const rawText = dataEl ? JSON.parse(dataEl.textContent) : "";
 
-            custom_sessions = {}
-            for sid_raw, count, title, filepath in rows:
-                sid = str(sid_raw)
-                if sid in grounding_session_ids:
-                    continue
-                display_title = title or filepath or f"Session {sid[:8]}"
-                short_title = display_title[:34] + "..." if len(display_title) > 34 else display_title
-                custom_sessions[sid] = {
-                    "session_id": sid,
-                    "title": display_title,
-                    "chunk_count": count,
-                    "label": f"Custom: {short_title} ({count} chunks)",
-                }
-            return custom_sessions
-    except Exception:
-        return {}
+          btn.addEventListener('click', async function(e) {{
+            e.preventDefault();
+            let success = false;
+            try {{
+              if (window.parent && window.parent.navigator && window.parent.navigator.clipboard && window.parent.navigator.clipboard.writeText) {{
+                await window.parent.navigator.clipboard.writeText(rawText);
+                success = true;
+              }} else if (navigator.clipboard && navigator.clipboard.writeText) {{
+                await navigator.clipboard.writeText(rawText);
+                success = true;
+              }}
+            }} catch (err) {{}}
+
+            if (!success) {{
+              try {{
+                const ta = document.createElement('textarea');
+                ta.value = rawText;
+                ta.style.position = 'fixed';
+                ta.style.left = '-9999px';
+                ta.style.top = '-9999px';
+                document.body.appendChild(ta);
+                ta.focus();
+                ta.select();
+                success = document.execCommand('copy');
+                ta.remove();
+              }} catch (err2) {{}}
+            }}
+
+            if (success) {{
+              btn.classList.add('copied');
+              iconCopy.style.display = 'none';
+              iconCheck.style.display = 'inline-block';
+              setTimeout(function() {{
+                btn.classList.remove('copied');
+                iconCopy.style.display = 'inline-block';
+                iconCheck.style.display = 'none';
+              }}, 1600);
+            }}
+          }});
+        }})();
+      </script>
+    </body>
+    </html>
+    """
+    components.html(html_code, height=42)
 
 
-# ── Session State Initialization ───────────────────────────────────────────────
-if "access_token" not in st.session_state:
-    st.session_state["access_token"] = None
-if "username" not in st.session_state:
-    st.session_state["username"] = None
-if "chat_history" not in st.session_state:
-    st.session_state["chat_history"] = []
-if "k_chunks" not in st.session_state:
-    st.session_state["k_chunks"] = 5
+# ─────────────────────────────────────────────────────────────────────────────
+# SESSION STATE INIT
+# ─────────────────────────────────────────────────────────────────────────────
+for _k, _v in [
+    ("access_token",        None),
+    ("username",            None),
+    ("messages",            []),
+    ("chat_history",        []),
+    ("k_chunks",            5),
+    ("page",                "chat"),   # "chat" | "ingest"
+    ("ingest_session_id",   None),     # UUID for current ingest session
+    ("ingest_corpus_label", ""),       # user-defined name for the current ingest session
+    ("ingest_sources",      []),       # list of {url, title, n_chunks, status}
+    ("ingest_new_session_notice", False),  # show confirmation after new session
+    ("active_session_id",   None),
+    ("_prev_corpus_id",     None),     # tracks last active corpus to detect switches
+    ("_edit_msg_idx",       None),     # index of user message being edited
+    ("auth_tab",            "sign_in"), # "sign_in" | "create_account"
+    ("registered_username", ""),        # pre-fill username after successful registration
+    ("login_error",         None),
+    ("login_notice",        None),
+    ("register_error",      None),
+]:
+    if _k not in st.session_state:
+        st.session_state[_k] = _v
+
+# Keep chat_history aliased to canonical messages
+if not st.session_state.get("messages") and st.session_state.get("chat_history"):
+    st.session_state["messages"] = st.session_state["chat_history"]
+st.session_state["chat_history"] = st.session_state["messages"]
 
 
-# ── Auth API Helpers ──────────────────────────────────────────────────────────
-def login(username, password) -> bool:
+# ─────────────────────────────────────────────────────────────────────────────
+# AUTH HELPERS
+# ─────────────────────────────────────────────────────────────────────────────
+def do_login(username: str, password: str) -> bool:
     try:
         resp = requests.post(
             f"{API_BASE_URL}/auth/login",
@@ -402,519 +1057,1354 @@ def login(username, password) -> bool:
             timeout=10,
         )
         if resp.status_code == 200:
-            data = resp.json()
-            st.session_state["access_token"] = data["access_token"]
-            st.session_state["username"] = username
+            token = resp.json().get("access_token")
+            if not token:
+                st.session_state["login_error"] = "Invalid response from server: missing access token."
+                return False
+            st.session_state["access_token"] = token
+            # Extract canonical username from JWT sub claim
+            try:
+                payload_b64 = token.split(".")[1]
+                payload_b64 += "=" * ((4 - len(payload_b64) % 4) % 4)
+                payload = json.loads(base64.b64decode(payload_b64).decode("utf-8"))
+                canonical_user = payload.get("sub", username)
+            except Exception:
+                canonical_user = username
+            st.session_state["username"]      = canonical_user
+            st.session_state["login_error"]   = None
             return True
+        elif resp.status_code == 401:
+            st.session_state["login_error"] = "Invalid username or password."
+            return False
+        elif resp.status_code >= 500:
+            st.session_state["login_error"] = f"Server error ({resp.status_code}). Please try again later."
+            return False
         else:
+            st.session_state["login_error"] = _parse_error_detail(resp, "Invalid username or password.")
             return False
     except Exception as e:
-        st.error(f"Cannot reach backend API: {e}")
+        st.session_state["login_error"] = f"Cannot reach backend: {e}"
         return False
 
 
-def logout(notice: str | None = None):
-    """Clear user authentication session state."""
-    st.session_state["access_token"] = None
-    st.session_state["username"] = None
-    st.session_state["chat_history"] = []
+def do_logout(notice: str | None = None):
+    # Purge user's ephemeral custom sessions from the database
+    token = st.session_state.get("access_token")
+    if token:
+        try:
+            requests.delete(
+                f"{API_BASE_URL}/sessions/cleanup",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=5,
+            )
+        except Exception as e:
+            print(f"[UI] Error cleaning up ephemeral sessions on logout: {e}", flush=True)
+
+    for k in ("access_token", "username", "messages", "chat_history", "ingest_sources", "ingest_session_id", "active_session_id"):
+        st.session_state[k] = None if k not in ("messages", "chat_history", "ingest_sources") else ([] if k != "ingest_session_id" else None)
+    st.session_state["ingest_corpus_label"] = ""
+    st.session_state["ingest_new_session_notice"] = False
+    st.session_state["auth_tab"] = "sign_in"
+    st.session_state["registered_username"] = ""
+    st.session_state["register_error"] = None
+    st.session_state["reset_step"] = 1
+    st.session_state["reset_identifier"] = ""
+    st.session_state["reset_question"] = ""
+    st.session_state["reset_error"] = None
     if notice:
         st.session_state["login_notice"] = notice
     st.rerun()
 
 
-# ── AUTH GATE ─────────────────────────────────────────────────────────────────
-if not st.session_state["access_token"]:
-    col1, col2, col3 = st.columns([1, 1.8, 1])
-    with col2:
-        st.markdown(
-            "<div class='login-wordmark'>Ko<span class='accent'>ra</span></div>",
-            unsafe_allow_html=True,
-        )
-        st.markdown(
-            "<div class='login-subtitle'>Grounded Retrieval &amp; Reasoning Assistant</div>",
-            unsafe_allow_html=True,
-        )
+# ─────────────────────────────────────────────────────────────────────────────
+# AUTH GATE — must fire before sidebar or any data-loading
+# Nothing below this block executes for unauthenticated users.
+# ─────────────────────────────────────────────────────────────────────────────
+is_authed = bool(st.session_state.get("access_token"))
 
+if not is_authed:
+    _, col, _ = st.columns([1, 1.8, 1])
+    with col:
         if st.session_state.get("login_notice"):
-            st.warning(st.session_state.pop("login_notice"))
+            st.info(st.session_state.pop("login_notice"))
 
-        with st.form("login_form"):
-            username_input = st.text_input("Username", value="admin")
-            password_input = st.text_input("Password", type="password", value="admin123")
-            submit = st.form_submit_button(
-                "Sign In",
-                use_container_width=True,
-                icon=":material/lock:",
-            )
+        auth_tab = st.session_state.get("auth_tab", "sign_in")
 
-            if submit:
-                if login(username_input, password_input):
-                    st.success("Signed in successfully!")
+        st.markdown('<div class="login-wrap">', unsafe_allow_html=True)
+
+        if auth_tab in ("sign_in", "create_account"):
+            # Tab toggle buttons at top of the auth area
+            col_tab1, col_tab2 = st.columns(2)
+            with col_tab1:
+                if st.button(
+                    "Sign in",
+                    key="tab_signin",
+                    type="primary" if auth_tab == "sign_in" else "secondary",
+                    use_container_width=True,
+                ):
+                    st.session_state["auth_tab"] = "sign_in"
+                    st.session_state["login_error"] = None
+                    st.session_state["register_error"] = None
                     st.rerun()
-                else:
-                    st.error("Invalid username or password. Please verify credentials.")
-        st.caption("Default local dev credentials: `admin` / `admin123`")
-    st.stop()
+            with col_tab2:
+                if st.button(
+                    "Create account",
+                    key="tab_create_account",
+                    type="primary" if auth_tab == "create_account" else "secondary",
+                    use_container_width=True,
+                ):
+                    st.session_state["auth_tab"] = "create_account"
+                    st.session_state["login_error"] = None
+                    st.session_state["register_error"] = None
+                    st.rerun()
 
+            st.markdown('<div style="height:0.4rem"></div>', unsafe_allow_html=True)
 
-# ── MAIN APPLICATION (AUTHENTICATED) ──────────────────────────────────────────
+        if auth_tab == "sign_in":
+            with st.form("login_form", clear_on_submit=False):
+                st.markdown(f"""
+                <div style="display:flex;align-items:center;gap:.65rem;margin-bottom:0.9rem;">
+                  {BEAKER_SVG_LG}
+                  <span style="font-weight:700;font-size:1.35rem;color:var(--text);letter-spacing:-0.02em;">Kora</span>
+                </div>
+                <div class="login-heading">Sign in</div>
+                <div class="login-sub">Hybrid retrieval over your documents.</div>
+                """, unsafe_allow_html=True)
 
-headers = {"Authorization": f"Bearer {st.session_state['access_token']}"}
-grounding_papers = load_grounding_sessions()
+                prefill_user = st.session_state.get("registered_username", "")
+                username_in = st.text_input("Username or Email", placeholder="name@company.com", value=prefill_user)
+                password_in = st.text_input("Password", placeholder="Enter your password", type="password", value="")
 
-# ── Sidebar Configuration ─────────────────────────────────────────────────────
-with st.sidebar:
-    st.markdown(f"**Signed in as** `{st.session_state['username']}`")
-    if st.button("Sign Out", use_container_width=True, icon=":material/logout:"):
-        logout()
+                st.markdown("""
+                <div class="jwt-note">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                  JWT-secured session
+                </div>
+                """, unsafe_allow_html=True)
 
-    st.markdown("---")
-    st.subheader("Knowledge Sources", anchor=False)
-    
-    # Build session choices
-    session_options = {}
-    
-    # Add pre-ingested arXiv research papers
-    for cite_key, meta in grounding_papers.items():
-        label = f"Paper: {meta.get('title', cite_key)[:38]}... ({cite_key})"
-        session_options[label] = meta["session_id"]
-        
-    # Add persistent custom sessions loaded directly from DB
-    grounding_ids = set(meta["session_id"] for meta in grounding_papers.values())
-    custom_sessions = load_custom_sessions(grounding_ids)
-    for sid, c_meta in custom_sessions.items():
-        session_options[c_meta["label"]] = sid
+                submitted = st.form_submit_button("Sign in →", use_container_width=True, type="primary")
 
-    selected_label = st.selectbox(
-        "Active Retrieval Scope",
-        options=list(session_options.keys()),
-        help="Select an isolated paper session or a custom ingested session.",
-    )
-    active_session_id = session_options[selected_label]
+                if submitted:
+                    if do_login(username_in, password_in):
+                        st.session_state["registered_username"] = ""
+                        st.rerun()
 
-    # Explicit session deletion action (only for custom sessions, never base corpus or grounding papers)
-    if active_session_id and active_session_id in custom_sessions:
-        c_info = custom_sessions[active_session_id]
-        delete_key = f"confirm_del_{active_session_id}"
-        
-        if not st.session_state.get(delete_key, False):
-            if st.button("Delete This Session", use_container_width=True, icon=":material/delete:"):
-                st.session_state[delete_key] = True
+            if st.session_state.get("login_error"):
+                st.markdown(
+                    f'<div class="inline-error" style="margin-top:0.75rem;padding:0.6rem 0.85rem;background:var(--error-bg);border:1px solid rgba(248,113,113,0.25);border-radius:var(--radius-sm);">✕ {st.session_state["login_error"]}</div>',
+                    unsafe_allow_html=True,
+                )
+
+            st.markdown('<div style="text-align:center;margin-top:0.75rem;">', unsafe_allow_html=True)
+            if st.button("Forgot password?", key="btn_forgot_pw", use_container_width=True):
+                st.session_state["auth_tab"] = "reset_password"
+                st.session_state["reset_step"] = 1
+                st.session_state["reset_identifier"] = username_in.strip() if 'username_in' in locals() and username_in else ""
+                st.session_state["reset_question"] = ""
+                st.session_state["reset_error"] = None
+                st.session_state["login_error"] = None
                 st.rerun()
-        else:
-            st.warning(f"Delete '{c_info['title']}' ({c_info['chunk_count']} chunks)? This cannot be undone.")
-            col_d1, col_d2 = st.columns(2)
-            with col_d1:
-                if st.button("Confirm Delete", type="primary", use_container_width=True, icon=":material/delete_forever:"):
-                    try:
-                        resp = requests.delete(
-                            f"{API_BASE_URL}/sessions/{active_session_id}",
-                            headers=headers,
-                            timeout=30,
-                        )
-                        if resp.status_code == 200:
-                            st.session_state[delete_key] = False
-                            st.success("Session deleted successfully.")
+            st.markdown('</div>', unsafe_allow_html=True)
+
+        elif auth_tab == "create_account":
+            with st.form("register_form", clear_on_submit=False):
+                st.markdown(f"""
+                <div style="display:flex;align-items:center;gap:.65rem;margin-bottom:0.9rem;">
+                  {BEAKER_SVG_LG}
+                  <span style="font-weight:700;font-size:1.35rem;color:var(--text);letter-spacing:-0.02em;">Kora</span>
+                </div>
+                <div class="login-heading">Create account</div>
+                <div class="login-sub">Get started with isolated document search.</div>
+                """, unsafe_allow_html=True)
+
+                reg_fullname = st.text_input("Full name (optional)", placeholder="Jane Doe")
+                reg_email = st.text_input("Email", placeholder="name@company.com")
+                reg_username = st.text_input("Username", placeholder="janedoe")
+                reg_password = st.text_input("Password", placeholder="At least 8 characters", type="password")
+                reg_confirm = st.text_input("Confirm password", placeholder="Repeat your password", type="password")
+                reg_sec_q = st.text_input("Security question", placeholder="e.g. What was your first pet's name?")
+                reg_sec_a = st.text_input("Security answer", placeholder="Your answer")
+
+                st.markdown("""
+                <div class="jwt-note">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                  BCrypt-hashed &amp; JWT-secured
+                </div>
+                """, unsafe_allow_html=True)
+
+                reg_submitted = st.form_submit_button("Create account →", use_container_width=True, type="primary")
+
+                if reg_submitted:
+                    fn = reg_fullname.strip() or None
+                    em = reg_email.strip().lower()
+                    un = reg_username.strip()
+                    pw = reg_password
+                    cpw = reg_confirm
+                    sq = reg_sec_q.strip()
+                    sa = reg_sec_a.strip()
+
+                    if not em or "@" not in em or "." not in em:
+                        st.session_state["register_error"] = "Invalid email format."
+                        st.rerun()
+                    elif not un:
+                        st.session_state["register_error"] = "Please choose a username."
+                        st.rerun()
+                    elif len(pw) < 8:
+                        st.session_state["register_error"] = "Password must be at least 8 characters long."
+                        st.rerun()
+                    elif pw != cpw:
+                        st.session_state["register_error"] = "Passwords do not match."
+                        st.rerun()
+                    elif not sq:
+                        st.session_state["register_error"] = "Please provide a security question."
+                        st.rerun()
+                    elif not sa:
+                        st.session_state["register_error"] = "Please provide a security answer."
+                        st.rerun()
+                    else:
+                        try:
+                            resp = requests.post(
+                                f"{API_BASE_URL}/auth/register",
+                                json={
+                                    "full_name": fn,
+                                    "email": em,
+                                    "username": un,
+                                    "password": pw,
+                                    "security_question": sq,
+                                    "security_answer": sa,
+                                },
+                                timeout=10,
+                            )
+                            if resp.status_code == 201:
+                                st.session_state["auth_tab"] = "sign_in"
+                                st.session_state["registered_username"] = un
+                                st.session_state["login_notice"] = "Account created — you can now sign in."
+                                st.session_state["register_error"] = None
+                                st.session_state["login_error"] = None
+                                st.rerun()
+                            elif resp.status_code in (400, 409):
+                                err_msg = _parse_error_detail(resp, "Registration failed.")
+                                st.session_state["register_error"] = err_msg
+                                st.rerun()
+                            else:
+                                err_msg = _parse_error_detail(resp, f"Registration failed ({resp.status_code}).")
+                                st.session_state["register_error"] = err_msg
+                                st.rerun()
+                        except Exception as exc:
+                            st.session_state["register_error"] = f"Cannot reach backend: {exc}"
+                            st.rerun()
+
+            if st.session_state.get("register_error"):
+                st.markdown(
+                    f'<div class="inline-error" style="margin-top:0.75rem;padding:0.6rem 0.85rem;background:var(--error-bg);border:1px solid rgba(248,113,113,0.25);border-radius:var(--radius-sm);">✕ {st.session_state["register_error"]}</div>',
+                    unsafe_allow_html=True,
+                )
+
+        elif auth_tab == "reset_password":
+            step = st.session_state.get("reset_step", 1)
+            with st.form("reset_password_form", clear_on_submit=False):
+                st.markdown(f"""
+                <div style="display:flex;align-items:center;gap:.65rem;margin-bottom:0.9rem;">
+                  {BEAKER_SVG_LG}
+                  <span style="font-weight:700;font-size:1.35rem;color:var(--text);letter-spacing:-0.02em;">Kora</span>
+                </div>
+                <div class="login-heading">Reset password</div>
+                <div class="login-sub">{"Step 1: Enter your username or email" if step == 1 else "Step 2: Answer security question"}</div>
+                """, unsafe_allow_html=True)
+
+                if step == 1:
+                    reset_ident = st.text_input(
+                        "Username or email",
+                        placeholder="username or name@company.com",
+                        value=st.session_state.get("reset_identifier", ""),
+                    )
+                    st.markdown('<div style="height:0.25rem"></div>', unsafe_allow_html=True)
+                    submit_btn = st.form_submit_button("Continue →", use_container_width=True, type="primary")
+
+                    if submit_btn:
+                        val = reset_ident.strip()
+                        if not val:
+                            st.session_state["reset_error"] = "Please enter your username or email."
                             st.rerun()
                         else:
-                            st.error(f"Deletion failed ({resp.status_code}): {resp.text}")
-                    except Exception as e:
-                        st.error(f"Error connecting to delete endpoint: {e}")
-            with col_d2:
-                if st.button("Cancel", use_container_width=True):
-                    st.session_state[delete_key] = False
-                    st.rerun()
-
-    st.markdown("---")
-    st.subheader("Ingest Document / URL", anchor=False)
-    with st.expander("Add a new source", expanded=False):
-        new_session_name = st.text_input("Session Label", placeholder="e.g. My Custom Docs")
-        url_input = st.text_area("URLs (one per line)", placeholder="https://example.com/docs")
-
-        if st.button("Ingest URL(s)", use_container_width=True, icon=":material/add_link:"):
-            urls = [u.strip() for u in url_input.splitlines() if u.strip()]
-            if not urls:
-                st.warning("Please provide at least one valid URL.")
-            else:
-                new_sid = str(uuid.uuid4())
-                session_name = new_session_name.strip() or f"Upload ({urls[0][:25]}...)"
-                with st.status("Ingesting URL(s)…", expanded=True) as status:
-                    st.write("Fetching page(s)…")
-                    st.write("Extracting & cleaning text…")
-                    st.write("Embedding chunks (BGE-M3)…")
-                    st.write("Writing to database…")
-                    try:
-                        resp = requests.post(
-                            f"{API_BASE_URL}/ingest",
-                            json={"urls": urls, "session_id": new_sid},
-                            headers=headers,
-                            timeout=300,
-                        )
-                        if resp.status_code == 200:
-                            data = resp.json()
-                            ingested = data.get("ingested", [])
-                            failed = data.get("failed", [])
-                            total_chunks = data.get("total_chunks", 0)
-
-                            if ingested:
-                                status.update(
-                                    label=f"Ingested {len(ingested)} URL(s) — {total_chunks} chunks added.",
-                                    state="complete",
-                                    expanded=False,
+                            try:
+                                resp = requests.get(
+                                    f"{API_BASE_URL}/auth/security-question",
+                                    params={"identifier": val},
+                                    timeout=10,
                                 )
+                                if resp.status_code == 200:
+                                    st.session_state["reset_identifier"] = val
+                                    st.session_state["reset_question"] = resp.json().get("question", "")
+                                    st.session_state["reset_step"] = 2
+                                    st.session_state["reset_error"] = None
+                                    st.rerun()
+                                else:
+                                    detail = _parse_error_detail(resp, "Account not found or no security question set.")
+                                    st.session_state["reset_error"] = detail
+                                    st.rerun()
+                            except Exception as exc:
+                                st.session_state["reset_error"] = f"Cannot reach backend: {exc}"
                                 st.rerun()
-                            if failed:
-                                status.update(label="Ingestion completed with errors.", state="error", expanded=True)
-                                for f_item in failed:
-                                    st.error(f"Failed {f_item['url']}: {f_item.get('error')}")
-                        elif resp.status_code == 401:
-                            logout("Your authentication session has expired. Please sign in again.")
+                else:  # step == 2
+                    q_text = st.session_state.get("reset_question", "")
+                    st.markdown(f"""
+                    <div style="margin-bottom:0.8rem;padding:0.75rem 0.9rem;background:var(--surface2);border-radius:var(--radius-sm);border:1px solid var(--border);">
+                      <div style="font-size:0.75rem;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--text3);margin-bottom:0.2rem;">Security Question</div>
+                      <div style="font-size:0.92rem;color:var(--text);font-weight:500;">{q_text}</div>
+                    </div>
+                    """, unsafe_allow_html=True)
+
+                    ans_in = st.text_input("Security answer", placeholder="Your answer")
+                    new_pw_in = st.text_input("New password", placeholder="At least 8 characters", type="password")
+                    confirm_pw_in = st.text_input("Confirm new password", placeholder="Repeat your new password", type="password")
+
+                    submit_btn = st.form_submit_button("Reset password →", use_container_width=True, type="primary")
+
+                    if submit_btn:
+                        ans = ans_in.strip()
+                        pw = new_pw_in
+                        cpw = confirm_pw_in
+
+                        if not ans:
+                            st.session_state["reset_error"] = "Please provide your security answer."
+                            st.rerun()
+                        elif len(pw) < 8:
+                            st.session_state["reset_error"] = "Password must be at least 8 characters long."
+                            st.rerun()
+                        elif pw != cpw:
+                            st.session_state["reset_error"] = "Passwords do not match."
+                            st.rerun()
                         else:
-                            status.update(label="Ingestion failed.", state="error", expanded=True)
-                            st.error(f"Ingestion failed ({resp.status_code}): {resp.text}")
-                    except Exception as e:
-                        status.update(label="Connection error.", state="error", expanded=True)
-                        st.error(f"Error communicating with ingest endpoint: {e}")
+                            try:
+                                resp = requests.post(
+                                    f"{API_BASE_URL}/auth/reset-password",
+                                    json={
+                                        "identifier": st.session_state.get("reset_identifier", ""),
+                                        "security_answer": ans,
+                                        "new_password": pw,
+                                    },
+                                    timeout=10,
+                                )
+                                if resp.status_code == 200:
+                                    ident = st.session_state.get("reset_identifier", "")
+                                    st.session_state["auth_tab"] = "sign_in"
+                                    st.session_state["registered_username"] = ident
+                                    st.session_state["login_notice"] = "Password reset successfully! Please sign in with your new password."
+                                    st.session_state["reset_step"] = 1
+                                    st.session_state["reset_identifier"] = ""
+                                    st.session_state["reset_question"] = ""
+                                    st.session_state["reset_error"] = None
+                                    st.session_state["login_error"] = None
+                                    st.rerun()
+                                else:
+                                    detail = _parse_error_detail(resp, "Incorrect answer or password reset failed.")
+                                    st.session_state["reset_error"] = detail
+                                    st.rerun()
+                            except Exception as exc:
+                                st.session_state["reset_error"] = f"Cannot reach backend: {exc}"
+                                st.rerun()
+
+            if st.session_state.get("reset_error"):
+                st.markdown(
+                    f'<div class="inline-error" style="margin-top:0.75rem;padding:0.6rem 0.85rem;background:var(--error-bg);border:1px solid rgba(248,113,113,0.25);border-radius:var(--radius-sm);">✕ {st.session_state["reset_error"]}</div>',
+                    unsafe_allow_html=True,
+                )
+
+            st.markdown('<div style="text-align:center;margin-top:0.8rem;">', unsafe_allow_html=True)
+            if st.button("← Back to sign in", key="btn_back_signin", use_container_width=True):
+                st.session_state["auth_tab"] = "sign_in"
+                st.session_state["reset_step"] = 1
+                st.session_state["reset_identifier"] = ""
+                st.session_state["reset_question"] = ""
+                st.session_state["reset_error"] = None
+                st.rerun()
+            st.markdown('</div>', unsafe_allow_html=True)
+
+        st.markdown('</div>', unsafe_allow_html=True)
+
+    st.stop()  # Nothing below renders for unauthenticated users — sidebar included.
 
 
-    st.markdown("---")
-    st.subheader("Retrieval Settings", anchor=False)
-    # Store in session_state so the value is accessible outside the sidebar block
-    st.session_state["k_chunks"] = st.slider(
-        "Top-K Chunks",
-        min_value=1, max_value=10,
-        value=st.session_state["k_chunks"],
-        help="Number of chunks retrieved before reranking.",
+
+# ─────────────────────────────────────────────────────────────────────────────
+# LOAD SHARED DATA  (only reached when is_authed == True)
+# ─────────────────────────────────────────────────────────────────────────────
+_grounding_papers = load_grounding_sessions()
+_grounding_ids    = set(m["session_id"] for m in _grounding_papers.values())
+_custom_sessions  = load_custom_sessions(_grounding_ids)
+_eval             = load_eval_results()
+_groq_mode        = os.getenv("GROQ_ACTIVE_MODE", "dev")
+_model_label      = "gpt-oss-120b · demo" if _groq_mode == "demo" else "gpt-oss-20b · dev"
+
+# Build session options (label → session_id)
+_session_options: dict[str, str] = {}
+for cite_key, meta in _grounding_papers.items():
+    t     = meta.get("title", cite_key)
+    short = t[:38] + "…" if len(t) > 38 else t
+    _session_options[f"Paper: {short} ({cite_key})"] = meta["session_id"]
+for sid, cm in _custom_sessions.items():
+    lbl = f"Custom: {cm['label']}"
+    if lbl in _session_options:
+        lbl = f"Custom: {cm['label']} · {sid[:4]}"
+    _session_options[lbl] = sid
+
+_option_labels = list(_session_options.keys())
+
+# ── Corpus selection: selectbox is the single source of truth.
+# We only push a value INTO the widget key in two cases:
+#   1. First load — no selection stored yet.
+#   2. A programmatic switch was requested (e.g. after ingest completes)
+#      signalled by _corpus_override being set.
+
+_corpus_override = st.session_state.pop("_corpus_override", None)
+
+if "active_corpus_selection" not in st.session_state:
+    # First load: pick the stored active_session_id if it maps to a label,
+    # otherwise fall back to the first available option.
+    _first_label = None
+    if st.session_state.get("active_session_id"):
+        for _lbl, _sid in _session_options.items():
+            if _sid == st.session_state["active_session_id"]:
+                _first_label = _lbl
+                break
+    if not _first_label and _option_labels:
+        _first_label = _option_labels[0]
+        st.session_state["active_session_id"] = _session_options[_first_label]
+    if _first_label:
+        st.session_state["active_corpus_selection"] = _first_label
+
+elif _corpus_override and _corpus_override in _option_labels:
+    # Programmatic switch (e.g. user just ingested and we want to auto-select it)
+    st.session_state["active_corpus_selection"] = _corpus_override
+
+# Safe default index for the selectbox
+if st.session_state.get("active_corpus_selection") in _option_labels:
+    _default_index = _option_labels.index(st.session_state["active_corpus_selection"])
+else:
+    _default_index = 0
+
+active_session_id = None
+selected_label = _option_labels[_default_index] if _option_labels else "Default"
+_headers = {"Authorization": f"Bearer {st.session_state['access_token']}"}
+
+with st.sidebar:
+    # Wordmark
+    st.markdown(f"""
+    <div class="wordmark">
+      {BEAKER_SVG}
+      <span>Kora</span>
+    </div>
+    """, unsafe_allow_html=True)
+
+    # Nav
+    page = st.session_state["page"]
+    st.markdown('<div class="section-label">Navigation</div>', unsafe_allow_html=True)
+
+    if st.button("💬   Chat", key="nav_chat", help="Chat with documents", type="primary" if page == "chat" else "secondary", use_container_width=True):
+        st.session_state["page"] = "chat"
+        st.rerun()
+
+    if st.button("⬆   Add Sources", key="nav_ingest", help="Upload and ingest documents", type="primary" if page == "ingest" else "secondary", use_container_width=True):
+        st.session_state["page"] = "ingest"
+        st.rerun()
+
+    if st.button("🕐   Chat History", key="nav_hist", help="View query and session history", type="primary" if page == "history" else "secondary", use_container_width=True):
+        st.session_state["page"] = "history"
+        st.rerun()
+
+    if st.button("👤   Profile", key="nav_prof", help="Manage user profile and account", type="primary" if page == "profile" else "secondary", use_container_width=True):
+        st.session_state["page"] = "profile"
+        st.rerun()
+
+    st.markdown('<hr/>', unsafe_allow_html=True)
+
+    # ── Corpus badge
+    st.markdown('<div class="section-label">Corpus</div>', unsafe_allow_html=True)
+    selected_label = st.selectbox(
+        "Active session",
+        options=_option_labels,
+        index=_default_index,
+        key="active_corpus_selection",
+        label_visibility="collapsed",
     )
+    active_session_id = _session_options.get(selected_label)
+    if active_session_id:
+        st.session_state["active_session_id"] = active_session_id
 
-    st.markdown("---")
-    st.subheader("Performance & Evaluation", anchor=False)
-    
-    with st.expander("System Benchmarks & Eval", expanded=False, icon=":material/query_stats:"):
-        eval_data = load_eval_results()
-        
-        # P5 Base Retrieval Metrics
-        st.markdown("**P5 Base-Corpus Retrieval (25 queries)**")
-        p5 = eval_data.get("p5_retrieval")
-        if p5:
-            st.markdown(
-                f"""
-                <table class='eval-table'>
-                    <thead>
-                        <tr>
-                            <th>Metric</th>
-                            <th style='text-align:right'>Pre-Rerank</th>
-                            <th style='text-align:right'>Post-Rerank</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr>
-                            <td>Recall@5</td>
-                            <td class='num'>{p5['pre']['recall']:.1%}</td>
-                            <td class='num'>{p5['post']['recall']:.1%}</td>
-                        </tr>
-                        <tr>
-                            <td>MRR</td>
-                            <td class='num'>{p5['pre']['mrr']:.3f}</td>
-                            <td class='num'>{p5['post']['mrr']:.3f}</td>
-                        </tr>
-                        <tr>
-                            <td>nDCG@5</td>
-                            <td class='num'>{p5['pre']['ndcg']:.3f}</td>
-                            <td class='num'>{p5['post']['ndcg']:.3f}</td>
-                        </tr>
-                    </tbody>
-                </table>
-                <div class='eval-note'>
-                    <strong>Trade-off note:</strong> Reranking is net-positive for downstream generation faithfulness (0.568 &rarr; 0.660) and complex multi-hop queries, but exhibits a known regression on short introductory/definitional questions (specifically FastAPI path parameters) where the cross-encoder down-weights concise canonical chunks.
-                </div>
-                """,
-                unsafe_allow_html=True,
+    # ── Auto-clear chat when user switches to a different corpus
+    _prev = st.session_state.get("_prev_corpus_id")
+    if active_session_id and _prev and active_session_id != _prev:
+        st.session_state["messages"] = []
+        st.session_state["chat_history"] = []
+        st.session_state["_corpus_switched_notice"] = True
+    if active_session_id:
+        st.session_state["_prev_corpus_id"] = active_session_id
+
+    is_grounding = active_session_id in _grounding_ids if active_session_id else False
+    badge_text = f"Session · {active_session_id[:6]}…" if active_session_id else "No session"
+    st.markdown(f'<div class="badge badge-accent" style="margin:.3rem 0 .6rem;">{badge_text}</div>', unsafe_allow_html=True)
+
+    if not is_grounding and active_session_id:
+        if st.button("🗑 Delete this session", key="del_sidebar_custom_session", help="Permanently delete this custom session"):
+            del_resp = requests.delete(
+                f"{API_BASE_URL}/sessions/{active_session_id}",
+                headers=_headers,
+                timeout=30,
             )
-        else:
-            st.caption("Retrieval eval metrics not yet available on disk.")
+            if del_resp.status_code == 200:
+                st.session_state["active_session_id"] = None
+                if "active_corpus_selection" in st.session_state:
+                    del st.session_state["active_corpus_selection"]
+                st.rerun()
+            elif del_resp.status_code == 401:
+                do_logout("Session expired. Please sign in again.")
+            else:
+                err_msg = _parse_error_detail(del_resp, f"Failed ({del_resp.status_code})")
+                st.error(f"Failed to delete session: {err_msg}")
 
-        st.markdown("<div style='height: 0.6rem;'></div>", unsafe_allow_html=True)
+    # ── Model badge (visible to all)
+    st.markdown('<div class="section-label">Model</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="badge badge-muted" style="margin:.3rem 0 .6rem;">🤖 {_model_label}</div>', unsafe_allow_html=True)
 
-        # P6 Session Eval Metrics
-        st.markdown("**P6 Grounding-Paper Evaluation (19 pairs)**")
-        p6 = eval_data.get("p6_session")
-        if p6:
-            st.markdown(
-                f"""
-                <div class='eval-stat-grid'>
-                    <div class='eval-stat-item'>
-                        <div class='eval-stat-val'>{p6['refusal_rate']:.0%}</div>
-                        <div class='eval-stat-lbl'>Neg Refusal (4/4)</div>
-                    </div>
-                    <div class='eval-stat-item'>
-                        <div class='eval-stat-val'>{p6['pos_answered']}/{p6['n_positive']}</div>
-                        <div class='eval-stat-lbl'>Pos Answered</div>
-                    </div>
-                    <div class='eval-stat-item'>
-                        <div class='eval-stat-val'>{p6['answered_faithfulness']:.3f}</div>
-                        <div class='eval-stat-lbl'>Answered Faithfulness</div>
-                    </div>
-                    <div class='eval-stat-item'>
-                        <div class='eval-stat-val'>{p6['blended_faithfulness']:.3f}</div>
-                        <div class='eval-stat-lbl'>Blended Faithfulness</div>
-                    </div>
-                </div>
-                <div class='eval-note'>
-                    <strong>Audit note:</strong> 100% (4/4) out-of-scope negative questions were correctly refused. Among 15 positive pairs, 14 were answered with 0.860 mean faithfulness; the single false refusal (blended 0.803) was a retrieval candidate miss correctly caught by refusal logic, not a faithfulness failure.
-                </div>
-                """,
-                unsafe_allow_html=True,
+    st.markdown('<hr/>', unsafe_allow_html=True)
+
+    # ── Eval stats (metric-card grid - visible to all)
+    st.markdown('<div class="section-label">Evaluation</div>', unsafe_allow_html=True)
+    p5        = _eval.get("p5_retrieval")
+    p6        = _eval.get("p6_session")
+    _as_of    = _eval.get("as_of")
+    _errs     = _eval.get("errors", [])
+
+    # Helper: renders a metric card, or an amber "unavailable" card if the
+    # value is the _MISSING sentinel or None.  Never shows 0.00 for a missing
+    # metric — that would be indistinguishable from a real zero result.
+    def _metric_card(label: str, value, fmt: str = "{}") -> str:
+        if value is _MISSING or value is None:
+            return (
+                f'<div class="metric-card" style="border-color:var(--amber-border);background:var(--amber-bg);">'
+                f'<div class="metric-val" style="font-size:0.85rem;color:var(--amber);">N/A</div>'
+                f'<div class="metric-lbl">{label}</div>'
+                f'</div>'
             )
-        else:
-            st.caption("Session eval metrics not yet available on disk.")
+        return (
+            f'<div class="metric-card">'
+            f'<div class="metric-val">{fmt.format(value)}</div>'
+            f'<div class="metric-lbl">{label}</div>'
+            f'</div>'
+        )
 
-        # Corpus Summary
-        corpus_stats = load_corpus_summary()
-        if corpus_stats:
-            st.markdown("<div style='height: 0.6rem;'></div>", unsafe_allow_html=True)
-            st.markdown("**Active Corpus Footprint**")
-            st.markdown(
-                f"""
-                <div style='font-size: 0.78rem; color: #cbd5e1; line-height: 1.5;'>
-                    &bull; <strong>{corpus_stats['total_chunks']} total chunks</strong> indexed<br>
-                    &bull; <strong>{corpus_stats['session_chunks']} session chunks</strong> across <strong>{corpus_stats['active_sessions']} active sessions</strong>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+    if p5 or p6 or _errs:
+        # Build the four summary cards
+        r5_val      = p5["post"]["recall"]              if p5 else None
+        ndcg_val    = p5["post"]["ndcg"]                if p5 else None
+        faith_val   = p6["answered_faithfulness"]       if p6 else None  # may be _MISSING
+        refusal_val = p6["refusal_rate"]                if p6 else None
 
-    with st.expander("Pipeline Architecture", expanded=False, icon=":material/info:"):
+        cards_html = (
+            _metric_card("Recall@5",    r5_val,      "{:.2f}") +
+            _metric_card("nDCG@5",      ndcg_val,    "{:.2f}") +
+            _metric_card("Faithfulness", faith_val,  "{:.2f}") +
+            _metric_card("Refusal rate", refusal_val,"{:.0%}")
+        )
+
         st.markdown(
-            """
-            <div style='font-size: 0.78rem; color: #94a3b8; line-height: 1.5;'>
-                <p style='margin-bottom: 0.45rem;'><strong style='color: #cbd5e1;'>1. Hybrid Retrieval:</strong> Dual-channel search combining dense semantic vectors (pgvector HNSW index) and learned sparse lexical weights (BGE-M3), fused via Reciprocal Rank Fusion (RRF, k=60).</p>
-                <p style='margin-bottom: 0.45rem;'><strong style='color: #cbd5e1;'>2. Cross-Encoder Reranking:</strong> Top-15 RRF candidates re-scored with BGE-reranker-v2-m3 cross-encoder to model deep query-passage interactions.</p>
-                <p style='margin-bottom: 0.0rem;'><strong style='color: #cbd5e1;'>3. Grounded Synthesis &amp; Refusal:</strong> Top-k evidence fed into LLM (Groq Cloud with automatic local Ollama / Phi-3 Mini failover) under strict zero-shot citation and insufficient-evidence refusal constraints.</p>
-            </div>
-            """,
+            f'<div style="display:grid;grid-template-columns:1fr 1fr;gap:0.4rem;margin:.3rem 0 .35rem;">'
+            + cards_html +
+            '</div>',
             unsafe_allow_html=True,
         )
 
-    st.markdown("---")
-    if st.button("Clear Chat History", use_container_width=True, icon=":material/delete_sweep:"):
+        # ── Staleness timestamp
+        if _as_of:
+            st.markdown(
+                f'<div style="font-size:0.70rem;color:var(--text3);margin-bottom:.5rem;">'
+                f'⏱ Eval as of {_as_of}</div>',
+                unsafe_allow_html=True,
+            )
+
+        # ── Warning banner when any file failed to load
+        if _errs:
+            errs_joined = " · ".join(_errs)
+            st.markdown(
+                f'<div class="badge badge-amber" style="width:100%;box-sizing:border-box;'
+                f'margin-bottom:.5rem;white-space:normal;line-height:1.4;">'
+                f'⚠ Eval data partially unavailable — {errs_joined}</div>',
+                unsafe_allow_html=True,
+            )
+
+        with st.expander("Full benchmark", expanded=False):
+            if p5:
+                st.markdown("**P5 retrieval · 25 queries**")
+                st.markdown(f"""
+                <table class="eval-tbl">
+                  <thead><tr><th>Metric</th><th>Pre</th><th>Post</th></tr></thead>
+                  <tbody>
+                    <tr><td>Recall@5</td><td class="num">{p5['pre']['recall']:.1%}</td><td class="num">{p5['post']['recall']:.1%}</td></tr>
+                    <tr><td>MRR</td>    <td class="num">{p5['pre']['mrr']:.3f}</td>    <td class="num">{p5['post']['mrr']:.3f}</td></tr>
+                    <tr><td>nDCG@5</td> <td class="num">{p5['pre']['ndcg']:.3f}</td>   <td class="num">{p5['post']['ndcg']:.3f}</td></tr>
+                  </tbody>
+                </table>
+                """, unsafe_allow_html=True)
+            if p6:
+                faith_display = (
+                    f"{p6['answered_faithfulness']:.3f}"
+                    if p6["answered_faithfulness"] is not _MISSING
+                    else '<span style="color:var(--amber);">N/A — no answered positive pairs</span>'
+                )
+                st.markdown("**P6 session eval · 19 pairs**")
+                st.markdown(f"""
+                <table class="eval-tbl">
+                  <thead><tr><th>Metric</th><th>Value</th></tr></thead>
+                  <tbody>
+                    <tr><td>Pos answered</td><td class="num">{p6['pos_answered']}/{p6['n_positive']}</td></tr>
+                    <tr><td>Faithfulness (answered)</td><td class="num">{faith_display}</td></tr>
+                    <tr><td>Blended faithfulness</td><td class="num">{p6['blended_faithfulness']:.3f}</td></tr>
+                    <tr><td>Neg refusal rate</td><td class="num">{p6['refusal_rate']:.0%}</td></tr>
+                  </tbody>
+                </table>
+                """, unsafe_allow_html=True)
+    else:
+        st.markdown(
+            '<div class="badge badge-amber" style="width:100%;box-sizing:border-box;white-space:normal;line-height:1.4;margin:.3rem 0 .6rem;">'
+            '⚠ Eval data unavailable — run the eval scripts to generate results</div>',
+            unsafe_allow_html=True,
+        )
+
+    st.markdown('<hr/>', unsafe_allow_html=True)
+    k_val = st.slider("Top-K chunks", 1, 10, st.session_state["k_chunks"], help="Candidates before reranking.")
+    st.session_state["k_chunks"] = k_val
+
+    if st.button("🗑 Clear chat", use_container_width=True):
+        st.session_state["messages"] = []
         st.session_state["chat_history"] = []
         st.rerun()
 
-
-# ── Main Chat Header ──────────────────────────────────────────────────────────
-st.markdown(
-    "<div class='kora-wordmark'>Ko<span class='accent'>ra</span></div>",
-    unsafe_allow_html=True,
-)
-st.markdown(
-    "<div class='kora-tagline'>Grounded Retrieval &amp; Reasoning Assistant</div>",
-    unsafe_allow_html=True,
-)
-st.markdown(
-    "<span class='kora-tech-badge'>Hybrid Dense+Sparse Search &nbsp;·&nbsp; BGE-Reranker-v2-m3 &nbsp;·&nbsp; Citation Grounding</span>",
-    unsafe_allow_html=True,
-)
-
-# Active Session Banner
-if active_session_id:
-    st.markdown(
-        f"<span class='session-badge'>&#9670; Scoped to: {selected_label} &nbsp;<code style='font-size:0.75rem;color:#818cf8;'>{active_session_id[:8]}&#8230;</code></span>",
-        unsafe_allow_html=True,
-    )
-else:
-    st.markdown(
-        f"<span class='session-badge'>&#9670; Scoped to: {selected_label}</span>",
-        unsafe_allow_html=True,
-    )
-
-
-# ── Render Existing Chat History ──────────────────────────────────────────────
-for msg in st.session_state["chat_history"]:
-    with st.chat_message(msg["role"], avatar=":material/smart_toy:" if msg["role"] == "assistant" else None):
-        if msg.get("is_refusal"):
-            st.markdown(
-                f"""
-                <div class='refusal-alert'>
-                    <strong>Insufficient grounding</strong>
-                    {msg["content"]}
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+    # Custom session delete
+    if not is_grounding and active_session_id in _custom_sessions:
+        c_info    = _custom_sessions[active_session_id]
+        del_key   = f"confirm_del_{active_session_id}"
+        if not st.session_state.get(del_key):
+            if st.button("Delete session", use_container_width=True):
+                st.session_state[del_key] = True; st.rerun()
         else:
-            st.markdown(msg["content"])
-            if msg.get("generation_backend"):
-                b_name = "Groq Cloud" if msg["generation_backend"] == "groq" else "Local Ollama (Phi-3 Mini)"
-                st.caption(f"Generated via {b_name}")
+            st.warning(f"Delete '{c_info['title']}' ({c_info['chunk_count']} chunks)?")
+            ca, cb = st.columns(2)
+            with ca:
+                if st.button("Confirm", type="primary", use_container_width=True):
+                    resp = requests.delete(f"{API_BASE_URL}/sessions/{active_session_id}", headers=_headers, timeout=30)
+                    if resp.status_code == 200:
+                        st.session_state[del_key] = False
+                        if st.session_state.get("active_session_id") == active_session_id:
+                            st.session_state["active_session_id"] = None
+                        if st.session_state.get("ingest_session_id") == active_session_id:
+                            st.session_state["ingest_session_id"] = None
+                            st.session_state["ingest_sources"] = []
+                        st.rerun()
+                    elif resp.status_code == 401:
+                        do_logout("Session expired. Please sign in again.")
+                    else:
+                        err_msg = _parse_error_detail(resp, f"Failed ({resp.status_code})")
+                        st.error(f"Failed to delete session: {err_msg}")
+            with cb:
+                if st.button("Cancel", use_container_width=True):
+                    st.session_state[del_key] = False; st.rerun()
 
-        if msg.get("sources"):
-            with st.expander(f"Sources & Citations · {len(msg['sources'])} chunks", icon=":material/menu_book:"):
-                for s in msg["sources"]:
-                    title = s.get("doc_title") or s.get("filepath", "Unknown Source")
-                    heading = f" › {s.get('heading')}" if s.get("heading") else ""
-                    st.markdown(f"**[{s.get('index', 1)}] {title}{heading}**")
-                    if s.get("content"):
-                        st.caption(s["content"][:300] + ("…" if len(s["content"]) > 300 else ""))
-                    st.markdown("---")
+    st.markdown('<hr/>', unsafe_allow_html=True)
+    if st.button(f"Sign out ({st.session_state['username']})", use_container_width=True):
+        do_logout()
 
 
-# ── Chat Input & Query Execution ──────────────────────────────────────────────
-user_query = st.chat_input("Ask a question about the active documentation or paper…")
 
-if user_query:
-    # Append User Message
-    st.session_state["chat_history"].append({"role": "user", "content": user_query})
-    with st.chat_message("user"):
-        st.markdown(user_query)
 
-    # Call API /query — streaming NDJSON response
-    with st.chat_message("assistant", avatar=":material/smart_toy:"):
-        # Placeholder that holds the live stage indicator while the pipeline runs.
-        # Replaced with the final answer (or error) once the stream completes.
-        progress_placeholder = st.empty()
+# ─────────────────────────────────────────────────────────────────────────────
+# ██ CHAT PAGE
+# ─────────────────────────────────────────────────────────────────────────────
+if is_authed and st.session_state["page"] == "chat":
 
-        _STAGE_LABELS = {
-            "retrieving": "Retrieving relevant sections",
-            "reranking":  "Reranking candidates",
-            "generating": "Generating answer",
-        }
+    # Header
+    st.markdown(f"""
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:.5rem;">
+      <div>
+        <h1 style="font-size:1.5rem;font-weight:700;color:var(--text);margin:0 0 .2rem;">Chat</h1>
+        <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;">
+          <span class="badge badge-accent">{BEAKER_SVG_SM} {selected_label[:45]}{'…' if len(selected_label)>45 else ''}</span>
+        </div>
+      </div>
+    </div>
+    """, unsafe_allow_html=True)
 
-        def _render_stage(stage: str) -> None:
-            label = _STAGE_LABELS.get(stage, stage)
-            progress_placeholder.markdown(
-                f"""
-                <div class='stage-progress'>
-                    <div class='stage-dots'>
-                        <span></span><span></span><span></span>
-                    </div>
-                    <span class='stage-label'>{label}…</span>
+    # ── Chat history
+    REFUSAL_PHRASES = [
+        "don't have enough information", "do not have enough information",
+        "not have enough information", "insufficient information",
+        "no relevant information",
+    ]
+
+    # Show a one-shot notice when chat was auto-cleared due to a corpus switch
+    if st.session_state.pop("_corpus_switched_notice", False):
+        short = (selected_label or "")[:50]
+        st.info(f"🔄 Switched to **{short}** — chat history cleared for a fresh start.")
+
+    for msg_idx, msg in enumerate(st.session_state["messages"]):
+        role = msg.get("role", "assistant")
+        avatar = "user" if role == "user" else "assistant"
+        with st.chat_message(role, avatar=avatar):
+            if role == "user":
+                editing = st.session_state.get("_edit_msg_idx") == msg_idx
+                if editing:
+                    # ── Inline edit mode
+                    edited_text = st.text_area(
+                        "Edit your message",
+                        value=msg["content"],
+                        key=f"edit_ta_{msg_idx}",
+                        height=80,
+                        label_visibility="collapsed",
+                    )
+                    col_submit, col_cancel, _ = st.columns([0.18, 0.15, 0.67])
+                    with col_submit:
+                        if st.button("Submit", key=f"edit_submit_{msg_idx}", type="primary"):
+                            new_text = edited_text.strip()
+                            if new_text and new_text != msg["content"]:
+                                # Update the user message and strip all messages after it
+                                st.session_state["messages"][msg_idx]["content"] = new_text
+                                st.session_state["messages"] = st.session_state["messages"][: msg_idx + 1]
+                                st.session_state["chat_history"] = st.session_state["messages"]
+                                st.session_state["_edit_query"] = new_text
+                                st.session_state["_edit_idx"]   = msg_idx
+                            st.session_state["_edit_msg_idx"] = None
+                            st.rerun()
+                    with col_cancel:
+                        if st.button("Cancel", key=f"edit_cancel_{msg_idx}"):
+                            st.session_state["_edit_msg_idx"] = None
+                            st.rerun()
+                else:
+                    # ── Normal user message display
+                    col_msg, col_edit = st.columns([0.93, 0.07])
+                    with col_msg:
+                        st.markdown(msg["content"])
+                    with col_edit:
+                        if st.button("✏", key=f"edit_btn_{msg_idx}", help="Edit this message"):
+                            st.session_state["_edit_msg_idx"] = msg_idx
+                            st.rerun()
+            elif msg.get("is_refusal"):
+                col_ref_space, col_ref_copy = st.columns([0.92, 0.08])
+                with col_ref_copy:
+                    render_copy_button(msg["content"], key=f"copy_{msg_idx}")
+                st.markdown(f"""
+                <div class="refusal-notice">
+                  <strong>Insufficient grounding</strong>
+                  {msg["content"]}
                 </div>
-                """,
-                unsafe_allow_html=True,
-            )
-
-        try:
-            payload = {
-                "query": user_query,
-                "k": st.session_state["k_chunks"],
-                "session_id": active_session_id,
-            }
-            resp = requests.post(
-                f"{API_BASE_URL}/query",
-                json=payload,
-                headers=headers,
-                timeout=300,
-                stream=True,
-            )
-
-            if resp.status_code == 401:
-                progress_placeholder.empty()
-                logout("Your authentication session has expired. Please sign in again.")
-
-            elif resp.status_code != 200:
-                progress_placeholder.empty()
-                st.error(f"Query failed with status {resp.status_code}: {resp.text}")
-
+                """, unsafe_allow_html=True)
             else:
-                # Consume the NDJSON stream line-by-line
-                for raw_line in resp.iter_lines():
-                    if not raw_line:
-                        continue  # skip keep-alive blank lines
+                # Top-right action controls: Copy and Regenerate (icon-only)
+                col_top_spacer, col_copy, col_regen = st.columns([0.86, 0.07, 0.07])
+                with col_copy:
+                    render_copy_button(msg["content"], key=f"copy_{msg_idx}")
+                with col_regen:
+                    if st.button("↺", key=f"regen_{msg_idx}", help="Regenerate answer"):
+                        # Find the preceding user message
+                        prev_user = None
+                        for m in reversed(st.session_state["messages"][:msg_idx]):
+                            if m["role"] == "user":
+                                prev_user = m["content"]
+                                break
+                        if prev_user:
+                            st.session_state["_regen_query"] = prev_user
+                            st.session_state["_regen_idx"]   = msg_idx
+                            st.rerun()
 
-                    try:
-                        event = json.loads(raw_line)
-                    except json.JSONDecodeError:
-                        continue  # ignore malformed lines
+                st.markdown(msg["content"])
 
-                    stage = event.get("stage", "")
-
-                    if stage in _STAGE_LABELS:
-                        # Live stage update — show label + dots
-                        _render_stage(stage)
-
-                    elif stage == "error":
-                        # Pipeline error — surface as styled error bubble
-                        detail = event.get("detail", "Unknown pipeline error.")
-                        progress_placeholder.empty()
-                        st.markdown(
-                            f"""
-                            <div class='refusal-alert'>
-                                <strong>Pipeline error</strong>
-                                {detail}
-                            </div>
-                            """,
-                            unsafe_allow_html=True,
-                        )
-                        st.session_state["chat_history"].append({
-                            "role": "assistant",
-                            "content": f"Pipeline error: {detail}",
-                            "sources": [],
-                            "is_refusal": False,
-                        })
-
-                    elif stage == "done":
-                        # Final answer — clear the progress indicator and render
-                        progress_placeholder.empty()
-
-                        answer_text = event.get("answer") or ""
-                        sources = event.get("sources", [])
-                        err = event.get("error")
-
-                        if err:
-                            st.error(f"Generation error: {err}")
-                            st.session_state["chat_history"].append({
-                                "role": "assistant",
-                                "content": f"Error: {err}",
-                                "sources": [],
-                                "is_refusal": False,
-                            })
+                # Grounding confidence badge (based on sources' rerank scores)
+                sources = msg.get("sources", [])
+                if sources:
+                    scores  = [s.get("rerank_score", 0) for s in sources if s.get("rerank_score") is not None]
+                    mean_sc = sum(scores) / len(scores) if scores else None
+                    if mean_sc is not None:
+                        if mean_sc >= 0.5:
+                            conf_badge = '<span class="badge badge-success">✓ High grounding</span>'
                         else:
-                            # Detect refusal (same phrases as before)
-                            refusal_phrases = [
-                                "don't have enough information",
-                                "do not have enough information",
-                                "not have enough information",
-                                "insufficient information",
-                                "no relevant information",
-                            ]
-                            is_ref = any(p in answer_text.lower() for p in refusal_phrases)
+                            conf_badge = '<span class="badge badge-amber">⚠ Medium grounding</span>'
+                        st.markdown(conf_badge, unsafe_allow_html=True)
 
-                            if is_ref:
-                                st.markdown(
-                                    f"""
-                                    <div class='refusal-alert'>
-                                        <strong>Insufficient grounding</strong>
-                                        {answer_text}
-                                    </div>
-                                    """,
-                                    unsafe_allow_html=True,
-                                )
+                    # Source cards
+                    cols = st.columns(min(len(sources), 3))
+                    for i, s in enumerate(sources[:3]):
+                        with cols[i]:
+                            title    = s.get("doc_title") or s.get("filepath", "Unknown")
+                            heading  = s.get("heading", "")
+                            sc       = s.get("rerank_score")
+                            sc_text  = f"rerank {sc:.2f}" if sc is not None else ""
+                            st.markdown(f"""
+                            <div class="source-card">
+                              <div class="source-card-title">{title[:30]}{'…' if len(title)>30 else ''}{' › '+heading[:20] if heading else ''}</div>
+                              <div class="source-card-meta">{sc_text}</div>
+                            </div>
+                            """, unsafe_allow_html=True)
+
+                    if len(sources) > 3:
+                        with st.expander(f"+ {len(sources)-3} more sources"):
+                            for s in sources[3:]:
+                                title   = s.get("doc_title") or s.get("filepath", "Unknown")
+                                heading = s.get("heading", "")
+                                sc      = s.get("rerank_score")
+                                st.markdown(f"**{title}{' › '+heading if heading else ''}**" + (f" — rerank {sc:.2f}" if sc else ""))
+
+                # Backend caption
+                if msg.get("generation_backend") and not msg.get("is_refusal"):
+                    bname = "Groq Cloud" if msg["generation_backend"] == "groq" else "Local Ollama (Phi-3 Mini)"
+                    st.caption(f"Generated via {bname}")
+
+    # ── Chat input
+    _STAGE_LABELS = {
+        "retrieving": "Retrieving relevant sections",
+        "reranking":  "Reranking candidates",
+        "generating": "Generating answer",
+    }
+
+    def _run_query(query: str, regen_idx: int | None = None):
+        with st.chat_message("assistant", avatar="assistant"):
+            placeholder = st.empty()
+
+            def _stage(s: str):
+                placeholder.markdown(f"""
+                <div class="stage-progress">
+                  <div class="stage-dots"><span></span><span></span><span></span></div>
+                  <span class="stage-label">{_STAGE_LABELS.get(s, s)}…</span>
+                </div>
+                """, unsafe_allow_html=True)
+
+            try:
+                resp = requests.post(
+                    f"{API_BASE_URL}/query",
+                    json={"query": query, "k": st.session_state["k_chunks"], "session_id": active_session_id},
+                    headers=_headers, timeout=300, stream=True,
+                )
+                if resp.status_code == 401:
+                    placeholder.empty()
+                    do_logout("Session expired. Please sign in again.")
+                    return
+
+                elif resp.status_code != 200:
+                    placeholder.empty()
+                    st.error(f"Query failed ({resp.status_code}): {resp.text}")
+                    return
+
+                else:
+                    for raw in resp.iter_lines():
+                        if not raw:
+                            continue
+                        try:
+                            ev = json.loads(raw)
+                        except json.JSONDecodeError:
+                            continue
+
+                        stage = ev.get("stage", "")
+                        if stage in _STAGE_LABELS:
+                            _stage(stage)
+
+                        elif stage == "error":
+                            placeholder.empty()
+                            new_msg = {
+                                "role": "assistant", "content": ev.get("detail", "Pipeline error"),
+                                "sources": [], "is_refusal": False,
+                            }
+                            if regen_idx is not None and regen_idx < len(st.session_state["messages"]):
+                                st.session_state["messages"][regen_idx] = new_msg
                             else:
-                                st.markdown(answer_text)
-                                if event.get("generation_backend"):
-                                    b_name = "Groq Cloud" if event["generation_backend"] == "groq" else "Local Ollama (Phi-3 Mini)"
-                                    st.caption(f"Generated via {b_name}")
+                                st.session_state["messages"].append(new_msg)
+                            st.rerun()
 
-                            if sources:
-                                with st.expander(f"Sources & Citations · {len(sources)} chunks", icon=":material/menu_book:"):
-                                    for s in sources:
-                                        title = s.get("doc_title") or s.get("filepath", "Unknown Source")
-                                        heading = f" › {s.get('heading')}" if s.get("heading") else ""
-                                        st.markdown(f"**[{s.get('index', 1)}] {title}{heading}**")
-                                        if s.get("content"):
-                                            st.caption(s["content"][:300] + ("…" if len(s["content"]) > 300 else ""))
-                                        st.markdown("---")
+                        elif stage == "done":
+                            placeholder.empty()
+                            answer  = ev.get("answer") or ""
+                            sources = ev.get("sources", [])
+                            err     = ev.get("error")
+                            backend = ev.get("generation_backend")
 
-                            st.session_state["chat_history"].append({
-                                "role": "assistant",
-                                "content": answer_text,
-                                "sources": sources,
-                                "is_refusal": is_ref,
-                                "generation_backend": event.get("generation_backend"),
-                            })
+                            if err:
+                                st.error(f"Generation error: {err}")
+                                return
 
-        except Exception as e:
-            progress_placeholder.empty()
-            st.error(f"Failed to connect to backend: {e}")
+                            is_ref = any(p in answer.lower() for p in REFUSAL_PHRASES)
+                            new_msg = {
+                                "role": "assistant", "content": answer,
+                                "sources": sources, "is_refusal": is_ref,
+                                "generation_backend": backend,
+                            }
+                            if regen_idx is not None and regen_idx < len(st.session_state["messages"]):
+                                st.session_state["messages"][regen_idx] = new_msg
+                            else:
+                                st.session_state["messages"].append(new_msg)
+                            st.rerun()
+
+            except Exception as e:
+                placeholder.empty()
+                st.error(f"Failed to connect to backend: {e}")
+
+    # Handle regen trigger
+    if st.session_state.get("_regen_query"):
+        rq  = st.session_state.pop("_regen_query")
+        ri  = st.session_state.pop("_regen_idx", None)
+        _run_query(rq, regen_idx=ri)
+
+    # Handle edit-and-resubmit trigger
+    if st.session_state.get("_edit_query"):
+        eq = st.session_state.pop("_edit_query")
+        ei = st.session_state.pop("_edit_idx", None)
+        # The assistant response will be appended right after the edited user message
+        _run_query(eq, regen_idx=None)
+
+    # Normal input
+    user_query = st.chat_input("Ask about your documents…")
+    if user_query:
+        st.session_state["messages"].append({"role": "user", "content": user_query})
+        with st.chat_message("user", avatar="user"):
+            st.markdown(user_query)
+        _run_query(user_query)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ██ INGEST PAGE
+# ─────────────────────────────────────────────────────────────────────────────
+elif is_authed and st.session_state["page"] == "ingest":
+
+    st.markdown(f"""
+    <h1 style="font-size:1.5rem;font-weight:700;color:var(--text);margin:0 0 .2rem;display:flex;align-items:center;gap:0.5rem;">
+      {BEAKER_SVG}
+      Add sources
+    </h1>
+    <p style="color:var(--text3);font-size:.9rem;margin-bottom:0.75rem;">
+      Upload documents into this session. Kept isolated from other sessions.
+    </p>
+    """, unsafe_allow_html=True)
+
+    # Ensure a session id exists for ingestion
+    if not st.session_state["ingest_session_id"]:
+        st.session_state["ingest_session_id"] = str(uuid.uuid4())
+    ingest_sid = st.session_state["ingest_session_id"]
+
+    # ── Row 1: New Session button + session ID chip
+    col_new_btn, col_sid = st.columns([0.22, 0.78])
+    with col_new_btn:
+        if st.button("＋ New Session", key="btn_new_ingest_session", help="Start a new isolated topic / session", use_container_width=True):
+            new_sid = str(uuid.uuid4())
+            st.session_state["ingest_session_id"] = new_sid
+            st.session_state["ingest_sources"] = []
+            st.session_state["ingest_corpus_label"] = ""
+            st.session_state["ingest_new_session_notice"] = True
+            st.rerun()
+    with col_sid:
+        _corpus_label_preview = (st.session_state.get("ingest_corpus_label") or "").strip()
+        st.markdown(
+            f'<div style="display:flex;align-items:center;height:100%;gap:.5rem;padding-top:.35rem;">'
+            f'<span class="badge badge-accent">Session ID: {ingest_sid[:8]}…</span>'
+            + (f'<span class="badge badge-muted">📁 {_corpus_label_preview}</span>' if _corpus_label_preview else '')
+            + '</div>',
+            unsafe_allow_html=True,
+        )
+
+    # ── New session confirmation banner
+    if st.session_state.get("ingest_new_session_notice"):
+        st.session_state["ingest_new_session_notice"] = False
+        short_sid = st.session_state["ingest_session_id"][:8]
+        st.success(
+            f"✓ New session started — ID: `{short_sid}…`  "
+            f"Give it a name below and ingest your first source."
+        )
+
+    st.markdown('<div style="height:.4rem"></div>', unsafe_allow_html=True)
+
+    # ── Row 2: Corpus name input — full width, aligned with URL input below
+    corpus_label_input = st.text_input(
+        "Corpus name (optional)",
+        value=st.session_state.get("ingest_corpus_label", ""),
+        placeholder="e.g. 'ML Papers 2024', 'Customer Docs Q3'…",
+        key="ingest_corpus_label_widget",
+        help="Give this session a custom name that appears in the corpus dropdown.",
+    )
+    st.session_state["ingest_corpus_label"] = corpus_label_input
+
+    # ── Row 3: URL ingest form
+    with st.form("ingest_form", clear_on_submit=True):
+        url_input = st.text_input(
+            "Source URL",
+            placeholder="https://arxiv.org/abs/2307.09288",
+            label_visibility="collapsed",
+        )
+        ingest_submitted = st.form_submit_button("⬆ Ingest URL", type="primary", use_container_width=True)
+
+
+    if ingest_submitted:
+        url_clean = url_input.strip() if url_input else ""
+        if not url_clean:
+            st.warning("Paste a URL above before submitting.")
+        else:
+            # Optimistically add to list as 'embedding'
+            st.session_state["ingest_sources"].append({"url": url_clean, "title": url_clean, "status": "embedding"})
+            with st.spinner("Ingesting…"):
+                try:
+                    ingest_resp = requests.post(
+                        f"{API_BASE_URL}/ingest",
+                        json={"urls": [url_clean], "session_id": ingest_sid},
+                        headers=_headers,
+                        timeout=300,
+                    )
+                    if ingest_resp.status_code == 401:
+                        # Token expired mid-session
+                        do_logout("Session expired. Please sign in again.")
+                    elif ingest_resp.status_code == 200:
+                        result = ingest_resp.json()
+                        ingested = result.get("ingested", [])
+                        failed   = result.get("failed", [])
+                        # Update last entry in ingest_sources with real metadata
+                        if ingested:
+                            item = ingested[0]
+                            for src in reversed(st.session_state["ingest_sources"]):
+                                if src["url"] == url_clean:
+                                    src["status"]   = "indexed"
+                                    src["title"]    = item.get("title") or url_clean
+                                    src["n_chunks"] = item.get("n_chunks", 0)
+                                    src["url"]      = item.get("url") or url_clean
+                                    break
+                            st.session_state["active_session_id"] = ingest_sid
+                        elif failed:
+                            failed_item = failed[0]
+                            err_msg   = failed_item.get("error", "Unknown error")
+                            err_type  = failed_item.get("error_type", "")
+                            if err_type == "already_exists":
+                                # Remove the optimistic entry — nothing was written
+                                st.session_state["ingest_sources"] = [
+                                    s for s in st.session_state["ingest_sources"]
+                                    if s["url"] != url_clean
+                                ]
+                                st.warning(f"⚠ Already ingested: **{url_clean}** is already in this session. Delete it first to re-ingest.")
+                            else:
+                                for src in reversed(st.session_state["ingest_sources"]):
+                                    if src["url"] == url_clean:
+                                        src["status"] = "error"
+                                        src["error"]  = err_msg
+                                        break
+                        st.rerun()
+                    else:
+                        for src in reversed(st.session_state["ingest_sources"]):
+                            if src["url"] == url_clean:
+                                src["status"] = "error"
+                                src["error"]  = ingest_resp.text[:120]
+                                break
+                        st.error(f"Ingest failed ({ingest_resp.status_code}): {ingest_resp.text}")
+                except Exception as exc:
+                    for src in reversed(st.session_state["ingest_sources"]):
+                        if src["url"] == url_clean:
+                            src["status"] = "error"
+                            src["error"]  = str(exc)[:120]
+                            break
+                    st.error(f"Could not reach backend: {exc}")
+
+    # ── Source list
+    sources = st.session_state["ingest_sources"]
+    if sources:
+        st.markdown(f'<div class="section-label">Session sources · {len(sources)}</div>', unsafe_allow_html=True)
+
+        for i, src in enumerate(sources):
+            status   = src.get("status", "embedding")
+            n_chunks = src.get("n_chunks")
+            title    = src.get("title", src["url"])
+            short    = title[:55] + "…" if len(title) > 55 else title
+            err      = src.get("error", "")
+
+            if status == "indexed":
+                badge = '<span class="badge badge-success">✓ Indexed</span>'
+                meta  = f"{n_chunks} chunks embedded" if n_chunks is not None else ""
+            elif status == "embedding":
+                badge = '<span class="badge badge-muted"><span class="stage-dots"><span></span><span></span><span></span></span> Embedding…</span>'
+                meta  = "Embedding chunks…"
+            else:
+                badge = '<span class="badge badge-amber">✕ Error</span>'
+                meta  = err[:60] if err else "Ingestion failed"
+
+            # Row
+            col_info, col_badge, col_del = st.columns([5, 2, 0.5])
+            with col_info:
+                st.markdown(f"""
+                <div class="source-row">
+                  <div class="source-row-icon">📄</div>
+                  <div class="source-row-info">
+                    <div class="source-row-name" title="{title}">{short}</div>
+                    <div class="source-row-meta">{meta}</div>
+                  </div>
+                </div>
+                """, unsafe_allow_html=True)
+            with col_badge:
+                st.markdown(f'<div style="padding:.65rem 0;">{badge}</div>', unsafe_allow_html=True)
+            with col_del:
+                if status == "indexed":
+                    if st.button("🗑", key=f"del_src_{i}", help="Remove this source"):
+                        # Call per-source delete endpoint
+                        del_resp = requests.delete(
+                            f"{API_BASE_URL}/sessions/{ingest_sid}/sources",
+                            json={"source_url": src["url"]},
+                            headers=_headers,
+                            timeout=30,
+                        )
+                        if del_resp.status_code == 200:
+                            st.session_state["ingest_sources"].pop(i)
+                            if not st.session_state["ingest_sources"] and st.session_state.get("active_session_id") == ingest_sid:
+                                st.session_state["active_session_id"] = None
+                            st.rerun()
+                        elif del_resp.status_code == 401:
+                            do_logout("Session expired. Please sign in again.")
+                        else:
+                            err_msg = _parse_error_detail(del_resp, f"Delete failed ({del_resp.status_code})")
+                            st.error(f"Delete failed: {err_msg}")
+
+        # ── "Go to chat" pill — only if at least one source is indexed
+        indexed_count = sum(1 for s in sources if s["status"] == "indexed")
+        if indexed_count > 0:
+            st.markdown("<br>", unsafe_allow_html=True)
+
+            if st.button("Go to chat →", type="primary"):
+                # Build the label that load_custom_sessions will produce for this session
+                user_label = (st.session_state.get("ingest_corpus_label") or "").strip()
+                corpus_label = st.session_state.get("ingest_corpus_label", "").strip()
+                first_src = next((s for s in st.session_state["ingest_sources"] if s.get("status") == "indexed"), None)
+                first_title = corpus_label or (first_src.get("title") if first_src else None) or f"Session {ingest_sid[:8]}"
+                total_chunks = sum(s.get("n_chunks", 0) for s in st.session_state["ingest_sources"] if s.get("status") == "indexed")
+                expected_label = f"Custom: {first_title[:30]}{'…' if len(first_title) > 30 else ''} ({total_chunks} chunks)"
+
+                st.session_state["page"] = "chat"
+                st.session_state["active_session_id"] = ingest_sid
+                # Signal to the corpus selector to programmatically switch to this label
+                st.session_state["_corpus_override"] = expected_label
+                # Remove stale widget key so the override is applied cleanly
+                st.session_state.pop("active_corpus_selection", None)
+                st.rerun()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ██ HISTORY PAGE
+# ─────────────────────────────────────────────────────────────────────────────
+elif is_authed and st.session_state["page"] == "history":
+
+    st.markdown(f"""
+    <h1 style="font-size:1.5rem;font-weight:700;color:var(--text);margin:0 0 .2rem;display:flex;align-items:center;gap:0.5rem;">
+      {BEAKER_SVG}
+      Chat history
+    </h1>
+    <p style="color:var(--text3);font-size:.9rem;margin-bottom:1.25rem;">
+      Browse your past queries, answers, and grounded citations grouped by session.
+    </p>
+    """, unsafe_allow_html=True)
+
+    try:
+        hist_resp = requests.get(
+            f"{API_BASE_URL}/history?limit=100",
+            headers=_headers,
+            timeout=15,
+        )
+        if hist_resp.status_code == 401:
+            do_logout("Session expired. Please sign in again.")
+        elif hist_resp.status_code != 200:
+            st.error(f"Failed to load chat history ({hist_resp.status_code}): {hist_resp.text}")
+            history_data = []
+        else:
+            history_data = hist_resp.json().get("history", [])
+    except Exception as e:
+        st.error(f"Could not connect to backend: {e}")
+        history_data = []
+
+    if not history_data:
+        st.markdown(
+            '<div style="background:var(--surface);border:1px dashed var(--border2);border-radius:var(--radius-md);padding:3rem 2rem;text-align:center;color:var(--text3);font-size:0.95rem;">'
+            '💬 No chat history yet — start a conversation to see it here.'
+            '</div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        # Group records by session_id / label (preserving newest activity first)
+        from collections import OrderedDict
+        grouped = OrderedDict()
+
+        for item in history_data:
+            s_key = item.get("session_id") or item.get("session_label") or "Base Corpus"
+            if s_key not in grouped:
+                grouped[s_key] = {
+                    "label": item.get("session_label") or (f"Session {str(s_key)[:8]}" if item.get("session_id") else "Base Corpus"),
+                    "source_url": item.get("source_url"),
+                    "items": [],
+                }
+            grouped[s_key]["items"].append(item)
+
+        # Render each session group
+        for s_key, group in grouped.items():
+            g_label = group["label"]
+            g_source = group["source_url"]
+            items = group["items"]
+            count = len(items)
+
+            with st.expander(f"📁 {g_label} · ({count} {'query' if count==1 else 'queries'})", expanded=True):
+                if g_source:
+                    st.markdown(
+                        f'<div style="font-size:0.8rem;color:var(--text3);margin-bottom:0.75rem;">'
+                        f'🔗 Source: <a href="{g_source}" target="_blank" style="color:var(--accent);text-decoration:none;">{g_source}</a>'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
+
+                # Render entries within group chronologically
+                for idx, entry in enumerate(items):
+                    q_text = entry.get("query", "")
+                    a_text = entry.get("answer", "")
+                    ts_raw = entry.get("created_at", "")
+                    ts_display = ts_raw[:19].replace("T", " ") if ts_raw else ""
+
+                    st.markdown(f"**Q: {q_text}**")
+                    if len(a_text) > 220:
+                        st.markdown(f"A: {a_text[:220]}…")
+                        with st.expander("Show full answer", expanded=False):
+                            st.markdown(a_text)
+                    else:
+                        st.markdown(f"A: {a_text}")
+
+                    st.caption(f"⏱ {ts_display}")
+                    if idx < len(items) - 1:
+                        st.markdown('<hr style="margin:0.6rem 0;opacity:0.3;"/>', unsafe_allow_html=True)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ██ PROFILE PAGE
+# ─────────────────────────────────────────────────────────────────────────────
+elif is_authed and st.session_state["page"] == "profile":
+
+    st.markdown(f"""
+    <h1 style="font-size:1.5rem;font-weight:700;color:var(--text);margin:0 0 .2rem;display:flex;align-items:center;gap:0.5rem;">
+      {BEAKER_SVG}
+      User Profile
+    </h1>
+    <p style="color:var(--text3);font-size:.9rem;margin-bottom:1.25rem;">
+      Manage your account details and credentials.
+    </p>
+    """, unsafe_allow_html=True)
+
+    # ── Fetch User Info
+    user_info = None
+    try:
+        me_resp = requests.get(f"{API_BASE_URL}/auth/me", headers=_headers, timeout=10)
+        if me_resp.status_code == 401:
+            do_logout("Session expired. Please sign in again.")
+        elif me_resp.status_code == 200:
+            user_info = me_resp.json()
+        else:
+            st.error(f"Failed to fetch profile ({me_resp.status_code}): {me_resp.text}")
+    except Exception as e:
+        st.error(f"Could not connect to backend: {e}")
+
+    if user_info:
+        u_name = user_info.get("username", "")
+        u_email = user_info.get("email") or "Not provided"
+        u_full = user_info.get("full_name") or "Not provided"
+        u_created = user_info.get("created_at", "")
+        u_created_disp = u_created[:19].replace("T", " ") if u_created else ""
+
+        # Profile Card
+        st.markdown(f"""
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:1.5rem;margin-bottom:1.5rem;box-shadow:var(--shadow);">
+          <div style="display:flex;align-items:center;gap:0.75rem;margin-bottom:1rem;">
+            <div style="width:40px;height:40px;border-radius:50%;background:var(--accent-faint);color:var(--accent);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:1.1rem;">
+              {u_name[:1].upper()}
+            </div>
+            <div>
+              <div style="font-weight:700;font-size:1.1rem;color:var(--text);">{u_full}</div>
+              <div style="font-size:0.85rem;color:var(--text3);">@{u_name}</div>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;font-size:0.88rem;">
+            <div><span style="color:var(--text3);">Email:</span> <strong style="color:var(--text);">{u_email}</strong></div>
+            <div><span style="color:var(--text3);">Member since:</span> <strong style="color:var(--text);">{u_created_disp}</strong></div>
+          </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        col_left, col_right = st.columns([1, 1])
+
+        # ── Section 1: Change Password
+        with col_left:
+            st.markdown('<div class="section-label" style="font-size:0.95rem;font-weight:600;margin-bottom:0.6rem;">Change Password</div>', unsafe_allow_html=True)
+            with st.form("form_change_password", clear_on_submit=True):
+                curr_pwd = st.text_input("Current password", type="password", key="cp_curr")
+                new_pwd = st.text_input("New password", type="password", placeholder="At least 8 characters", key="cp_new")
+                confirm_pwd = st.text_input("Confirm new password", type="password", key="cp_conf")
+                cp_submitted = st.form_submit_button("Update password →", type="primary", use_container_width=True)
+
+            if cp_submitted:
+                if not curr_pwd:
+                    st.markdown('<div class="inline-error" style="margin-top:0.5rem;">✕ Please enter your current password.</div>', unsafe_allow_html=True)
+                elif len(new_pwd) < 8:
+                    st.markdown('<div class="inline-error" style="margin-top:0.5rem;">✕ Password must be at least 8 characters long.</div>', unsafe_allow_html=True)
+                elif new_pwd != confirm_pwd:
+                    st.markdown('<div class="inline-error" style="margin-top:0.5rem;">✕ New passwords do not match.</div>', unsafe_allow_html=True)
+                else:
+                    try:
+                        chg_resp = requests.post(
+                            f"{API_BASE_URL}/auth/change-password",
+                            json={"current_password": curr_pwd, "new_password": new_pwd},
+                            headers=_headers,
+                            timeout=10,
+                        )
+                        if chg_resp.status_code == 200:
+                            st.success("✓ Password updated successfully.")
+                        else:
+                            err_det = _parse_error_detail(chg_resp, "Failed to change password.")
+                            if chg_resp.status_code == 401 and ("expired" in err_det.lower() or "token" in err_det.lower()):
+                                do_logout("Session expired. Please sign in again.")
+                            else:
+                                st.markdown(f'<div class="inline-error" style="margin-top:0.5rem;">✕ {err_det}</div>', unsafe_allow_html=True)
+                    except Exception as e:
+                        st.error(f"Could not connect to backend: {e}")
+
+        # ── Section 2: Delete Account
+        with col_right:
+            st.markdown('<div class="section-label" style="font-size:0.95rem;font-weight:600;margin-bottom:0.6rem;">Account Actions</div>', unsafe_allow_html=True)
+            if u_name == "admin":
+                st.info("ℹ The admin account is protected and cannot be deleted.")
+            else:
+                st.markdown(
+                    '<div style="background:var(--surface);border:1px solid rgba(248,113,113,0.3);border-radius:var(--radius-md);padding:1.25rem;">'
+                    '<div style="font-weight:600;color:var(--error);margin-bottom:0.4rem;">Danger Zone</div>'
+                    '<p style="font-size:0.84rem;color:var(--text3);margin-bottom:0.85rem;">'
+                    'Permanently delete your account and all associated query history. This action cannot be undone.'
+                    '</p>',
+                    unsafe_allow_html=True,
+                )
+                with st.form("form_delete_account", clear_on_submit=False):
+                    del_pwd = st.text_input("Enter password to confirm deletion", type="password", key="del_acc_pwd")
+                    confirm_del = st.checkbox("I understand that deleting my account is permanent", key="chk_confirm_del")
+                    del_submitted = st.form_submit_button("Delete my account", use_container_width=True)
+
+                if del_submitted:
+                    if not del_pwd:
+                        st.markdown('<div class="inline-error" style="margin-top:0.5rem;">✕ Please enter your password to confirm.</div>', unsafe_allow_html=True)
+                    elif not confirm_del:
+                        st.markdown('<div class="inline-error" style="margin-top:0.5rem;">✕ Please check the confirmation checkbox.</div>', unsafe_allow_html=True)
+                    else:
+                        try:
+                            del_acc_resp = requests.delete(
+                                f"{API_BASE_URL}/auth/account",
+                                json={"password": del_pwd},
+                                headers=_headers,
+                                timeout=10,
+                            )
+                            if del_acc_resp.status_code == 200:
+                                do_logout("Your account has been deleted successfully.")
+                            else:
+                                err_det = _parse_error_detail(del_acc_resp, "Account deletion failed.")
+                                if del_acc_resp.status_code == 401 and ("expired" in err_det.lower() or "token" in err_det.lower()):
+                                    do_logout("Session expired. Please sign in again.")
+                                else:
+                                    st.markdown(f'<div class="inline-error" style="margin-top:0.5rem;">✕ {err_det}</div>', unsafe_allow_html=True)
+                        except Exception as e:
+                            st.error(f"Could not connect to backend: {e}")
+
+                st.markdown('</div>', unsafe_allow_html=True)

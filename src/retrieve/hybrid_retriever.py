@@ -17,6 +17,7 @@ Run standalone for testing: python -m src.retrieve.hybrid_retriever "how do I ad
 """
 import os
 import sys
+import time
 
 import psycopg2
 import psycopg2.extras
@@ -26,13 +27,18 @@ from FlagEmbedding import BGEM3FlagModel
 load_dotenv()
 
 DB_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://rag:devpass@localhost:5433/rag_capstone"
+    "DATABASE_URL", "postgresql://rag:devpass@localhost:5432/rag_capstone"
 )
 
 TOP_N_PER_MODE = 20  # candidates pulled from each retrieval mode before fusion
 RRF_K = 60  # standard constant from the original RRF paper (Cormack et al. 2009)
 
 _model = None  # lazy-loaded singleton so we don't reload BGE-M3 per call
+
+# Module-level singleton audit — printed once when this module is first imported.
+print("[TIMING][STARTUP] hybrid_retriever loaded — BGE-M3 is a lazy singleton (get_model()), "
+      "instantiated once on first embed_query() call and reused thereafter. "
+      "NOT re-loaded per request.")
 
 
 def get_model() -> BGEM3FlagModel:
@@ -185,13 +191,43 @@ def hybrid_retrieve(query: str, top_k: int = 5, conn=None, session_id=None):
         conn = get_connection()
 
     try:
+        _t0 = time.perf_counter()
         dense_vec, sparse_vec = embed_query(query)
+        print(f"[TIMING] embed_query: {time.perf_counter() - _t0:.3f}s")
+
+        _t0 = time.perf_counter()
         dense_results = dense_search(conn, dense_vec, session_id=session_id)
-        sparse_results = sparse_search(conn, sparse_vec, session_id=session_id)
+        print(f"[TIMING] dense_search: {time.perf_counter() - _t0:.3f}s  ({len(dense_results)} results)")
+
+        _t0 = time.perf_counter()
+        # fetch_all_sparse_vectors does the DB round-trip; scoring is separate
+        all_sparse = {}
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, sparse_vector FROM chunks WHERE session_id IS NOT DISTINCT FROM %s",
+                (session_id,),
+            )
+            all_sparse = {row[0]: row[1] for row in cur.fetchall()}
+        print(f"[TIMING] sparse_fetch_db: {time.perf_counter() - _t0:.3f}s  ({len(all_sparse)} chunk vectors fetched)")
+
+        _t0 = time.perf_counter()
+        scored = [
+            (chunk_id, sparse_dot_product(sparse_vec, chunk_sparse or {}))
+            for chunk_id, chunk_sparse in all_sparse.items()
+        ]
+        scored.sort(key=lambda x: x[1], reverse=True)
+        sparse_results = scored[:TOP_N_PER_MODE]
+        print(f"[TIMING] sparse_score_python: {time.perf_counter() - _t0:.3f}s  ({len(all_sparse)} dot-products)")
+
+        _t0 = time.perf_counter()
         fused = rrf_fuse(dense_results, sparse_results)
+        print(f"[TIMING] rrf_fuse: {time.perf_counter() - _t0:.4f}s")
 
         top_ids = [chunk_id for chunk_id, _ in fused[:top_k]]
+
+        _t0 = time.perf_counter()
         details = fetch_chunk_details(conn, top_ids)
+        print(f"[TIMING] fetch_chunk_details: {time.perf_counter() - _t0:.3f}s  ({len(details)} rows)")
 
         results = []
         for chunk_id, rrf_score in fused[:top_k]:

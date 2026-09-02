@@ -1,31 +1,33 @@
 services:
-  postgres:
-    image: pgvector/pgvector:pg16
-    container_name: rag-pg
-    environment:
-      POSTGRES_USER: rag
-      POSTGRES_PASSWORD: devpass
-      POSTGRES_DB: rag_capstone
-    ports:
-      - "5433:5432"
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U rag -d rag_capstone"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
+  # (rag-pg containerized postgres commented out — database migrated to local PostgreSQL instance)
+  # postgres:
+  #   image: pgvector/pgvector:pg16
+  #   container_name: rag-pg
+  #   environment:
+  #     POSTGRES_USER: rag
+  #     POSTGRES_PASSWORD: devpass
+  #     POSTGRES_DB: rag_capstone
+  #   ports:
+  #     - "5433:5432"
+  #   volumes:
+  #     - pgdata:/var/lib/postgresql/data
+  #     - ./scripts/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "pg_isready -U rag -d rag_capstone"]
+  #     interval: 5s
+  #     timeout: 5s
+  #     retries: 5
 
   app:
     build: .
     container_name: rag-app
-    depends_on:
-      postgres:
-        condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://rag:devpass@postgres:5432/rag_capstone
-      TRANSFORMERS_OFFLINE: "1"
-      HF_DATASETS_OFFLINE: "1"
+      PYTHONUNBUFFERED: "1"
+      PYTHONPATH: "/app"
+      DATABASE_URL: postgresql://rag:devpass@host.docker.internal:5432/rag_capstone
+      TRANSFORMERS_OFFLINE: "0"
+      HF_DATASETS_OFFLINE: "0"
+      HF_HUB_DISABLE_XET: "1"
       OLLAMA_BASE_URL: http://host.docker.internal:11434
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -42,11 +44,20 @@ services:
     command: ["streamlit", "run", "src/ui/app.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.headless=true"]
     depends_on:
       - app
+    env_file:
+      - .env
     environment:
+      PYTHONUNBUFFERED: "1"
+      PYTHONPATH: "/app"
       API_BASE_URL: http://app:8000
+      DATABASE_URL: postgresql://rag:devpass@host.docker.internal:5432/rag_capstone
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      HF_HUB_DISABLE_XET: "1"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "8501:8501"
 
 volumes:
-  pgdata:
+  # pgdata:
   hf_cache:

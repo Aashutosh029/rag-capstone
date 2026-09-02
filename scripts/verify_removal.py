@@ -1,4 +1,5 @@
 import json
+import os
 import psycopg2
 from src.generate.rag_service import answer_query
 
@@ -6,7 +7,8 @@ def main():
     print("=" * 60)
     print("1. DATABASE INTEGRITY VERIFICATION")
     print("=" * 60)
-    conn = psycopg2.connect("postgresql://rag:devpass@localhost:5433/rag_capstone")
+    db_url = os.getenv("DATABASE_URL", "postgresql://rag:devpass@localhost:5432/rag_capstone")
+    conn = psycopg2.connect(db_url)
     with conn.cursor() as cur:
         cur.execute("SELECT COUNT(*) FROM chunks WHERE session_id IS NULL;")
         null_chunks = cur.fetchone()[0]

@@ -17,6 +17,7 @@ Python callers (eval scripts, unit tests) continue working as-is.
 """
 
 import json
+import time
 from collections.abc import Generator
 
 from src.generate.generator import generate
@@ -45,25 +46,35 @@ def answer_query_stream(
         # or on failure:
         '{"stage": "error", "detail": "..."}\\n'
     """
+    _t_request_start = time.perf_counter()
+    print(f"[TIMING] request_received: 0.000s  (wall-clock reference)")
     try:
-        # ── Stage 1: Retrieve ──────────────────────────────────────────────
+        # ── Stage 1: Retrieve ─────────────────────────────────────────────────
         yield json.dumps({"stage": "retrieving"}) + "\n"
 
         # Retrieve a wider candidate pool than the final k so the reranker
         # has a real set to discriminate over (same logic as answer_query).
+        _t0 = time.perf_counter()
         retrieved = hybrid_retrieve(query, top_k=RERANK_TOP_N, session_id=session_id)
+        _t_retrieve = time.perf_counter() - _t0
+        print(f"[TIMING] retrieve_total: {_t_retrieve:.3f}s  ({len(retrieved)} candidates)")
 
     except Exception as exc:
+        print(f"[TIMING] retrieve_total: ERROR after {time.perf_counter() - _t_request_start:.3f}s — {exc}")
         yield json.dumps({"stage": "error", "detail": str(exc)}) + "\n"
         return
 
     try:
-        # ── Stage 2: Rerank ────────────────────────────────────────────────
+        # ── Stage 2: Rerank ─────────────────────────────────────────────────
         yield json.dumps({"stage": "reranking"}) + "\n"
 
+        _t0 = time.perf_counter()
         reranked = rerank(query, retrieved, top_k=k, text_key="chunk_text")
+        _t_rerank = time.perf_counter() - _t0
+        print(f"[TIMING] rerank_total: {_t_rerank:.3f}s  ({len(reranked)} kept from {len(retrieved)})")
 
     except Exception as exc:
+        print(f"[TIMING] rerank_total: ERROR after {time.perf_counter() - _t_request_start:.3f}s — {exc}")
         yield json.dumps({"stage": "error", "detail": str(exc)}) + "\n"
         return
 
@@ -82,6 +93,10 @@ def answer_query_stream(
 
     if not chunks:
         # No relevant content — emit done with the standard refusal payload
+        _t_total = time.perf_counter() - _t_request_start
+        print(f"[TIMING] prompt_build: 0.000s  (skipped — no chunks after rerank)")
+        print(f"[TIMING] generate_total: 0.000s  (skipped — refusal returned)")
+        print(f"[TIMING] request_total: {_t_total:.3f}s")
         yield json.dumps({
             "stage": "done",
             "answer": "I don't have enough information in the provided documentation to answer this.",
@@ -91,30 +106,41 @@ def answer_query_stream(
         }) + "\n"
         return
 
+    _t0 = time.perf_counter()
     prompt = build_prompt(query, chunks)
+    _t_prompt = time.perf_counter() - _t0
+    print(f"[TIMING] prompt_build: {_t_prompt:.4f}s  ({len(chunks)} chunks, prompt_len={len(prompt)} chars)")
 
     try:
-        # ── Stage 3: Generate ──────────────────────────────────────────────
+        # ── Stage 3: Generate ─────────────────────────────────────────────────
         yield json.dumps({"stage": "generating"}) + "\n"
 
+        _t0 = time.perf_counter()
         answer, backend = generate(prompt, system=SYSTEM_PROMPT, query_summary=query)
+        _t_generate = time.perf_counter() - _t0
+        print(f"[TIMING] generate_total: {_t_generate:.3f}s  (backend={backend})")
 
     except Exception as exc:
+        print(f"[TIMING] generate_total: ERROR after {time.perf_counter() - _t_request_start:.3f}s — {exc}")
         yield json.dumps({"stage": "error", "detail": str(exc)}) + "\n"
         return
 
     sources = [
         {
-            "index": i + 1,
-            "doc_title": c.doc_title,
-            "filepath": c.filepath,
-            "heading": c.heading,
-            "content": c.content,
+            "index":        i + 1,
+            "doc_title":    c.doc_title,
+            "filepath":     c.filepath,
+            "heading":      c.heading,
+            "content":      c.content,
+            "rerank_score": r.get("rerank_score"),   # real score; None when reranker was skipped
+            "source_url":   r.get("source_url"),
         }
-        for i, c in enumerate(chunks)
+        for i, (c, r) in enumerate(zip(chunks, reranked))
     ]
 
-    # ── Stage 4: Done ──────────────────────────────────────────────────────
+    # ── Stage 4: Done ───────────────────────────────────────────────────────
+    _t_total = time.perf_counter() - _t_request_start
+    print(f"[TIMING] request_total: {_t_total:.3f}s")
     yield json.dumps({
         "stage": "done",
         "answer": answer,
