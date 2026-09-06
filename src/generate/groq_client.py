@@ -1,18 +1,6 @@
-"""
-Groq cloud API client for LLM generation (Phase 4 pivot from local Ollama).
-
-Local Ollama inference (llama3.1:8b / qwen2.5:3b-instruct) caused OOM
-crashes and ~100-110s/query latency on the CPU-only dev machine. Groq's
-LPU hardware serves the same open-source model family (Llama 3.x) with
-predictable, fixed rate limits and far lower latency.
-
-Exception class names are kept identical to the previous ollama_client.py
-(OllamaConnectionError, OllamaGenerationError) so rag_service.py needs no
-changes beyond the import line -- this is a drop-in swap, not a refactor.
-"""
+"""Groq cloud API client for LLM generation."""
 
 import logging
-import os
 import time
 
 from groq import APIConnectionError, APIStatusError, APITimeoutError, Groq, RateLimitError
@@ -42,11 +30,6 @@ class GroqRateLimitError(GroqGenerationError):
         super().__init__(message, status_code=status_code, is_rate_limit=True)
 
 
-# Aliases for backward compatibility
-OllamaConnectionError = GroqConnectionError
-OllamaGenerationError = GroqGenerationError
-
-
 _client: Groq | None = None
 
 
@@ -60,8 +43,6 @@ def _get_client() -> Groq:
 
 
 def generate(prompt: str, system: str | None = None, temperature: float = 0.1) -> str:
-    if os.getenv("KORA_FORCE_FALLBACK", "false").lower() == "true":
-        raise OllamaConnectionError("Forced fallback for E2E test session")
     client = _get_client()
 
     messages = []
@@ -98,4 +79,3 @@ def generate(prompt: str, system: str | None = None, temperature: float = 0.1) -
         return response.choices[0].message.content
     except (IndexError, AttributeError) as e:
         raise GroqGenerationError(f"Unexpected response shape from Groq: {e}") from e
-

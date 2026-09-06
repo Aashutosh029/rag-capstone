@@ -1,5 +1,5 @@
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, field_validator
 
 from src.auth.dependencies import get_current_user
 from src.ingest.url_ingest import ingest_urls
@@ -12,6 +12,16 @@ class IngestRequest(BaseModel):
     urls: list[str]
     session_id: str
 
+    @field_validator("urls")
+    @classmethod
+    def validate_urls(cls, v: list[str]) -> list[str]:
+        cleaned = [u.strip() for u in v if isinstance(u, str) and u.strip()]
+        if not cleaned:
+            raise ValueError("At least one valid URL must be provided.")
+        if len(cleaned) > 3:
+            raise ValueError("Maximum 3 URLs allowed per ingestion request.")
+        return cleaned
+
 
 class IngestResponse(BaseModel):
     ingested: list[dict]
@@ -21,6 +31,17 @@ class IngestResponse(BaseModel):
 
 @router.post("/ingest", response_model=IngestResponse)
 def ingest_endpoint(req: IngestRequest, current_user: str = Depends(get_current_user)):
+    if len(req.urls) > 3:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Maximum 3 URLs allowed per ingestion request.",
+        )
+    if not req.urls:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least one URL must be provided.",
+        )
+
     user_id = None
     if current_user:
         conn = get_connection()

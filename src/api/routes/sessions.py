@@ -53,7 +53,8 @@ def list_sessions(current_user: str = Depends(get_current_user)):
             cur.execute("""
                 SELECT session_id, COUNT(*) AS chunk_count,
                        MIN(doc_title) AS sample_title, MIN(filepath) AS sample_filepath,
-                       array_agg(DISTINCT source_url) FILTER (WHERE source_url IS NOT NULL) AS source_urls
+                       array_agg(DISTINCT source_url) FILTER (WHERE source_url IS NOT NULL) AS source_urls,
+                       array_agg(DISTINCT doc_title) FILTER (WHERE doc_title IS NOT NULL) AS doc_titles
                 FROM chunks
                 WHERE session_id IS NOT NULL
                   AND (session_id::text = ANY(%s) OR user_id = %s)
@@ -65,9 +66,12 @@ def list_sessions(current_user: str = Depends(get_current_user)):
         conn.close()
 
     sessions = []
-    for sid_raw, count, title, fpath, surls in rows:
+    for sid_raw, count, title, fpath, surls, doc_titles in rows:
         sid = str(sid_raw)
-        display = title or fpath or f"Session {sid[:8]}"
+        if doc_titles and len(doc_titles) > 1:
+            display = ", ".join(doc_titles[:3])
+        else:
+            display = title or fpath or f"Session {sid[:8]}"
         sessions.append(
             SessionSummary(
                 session_id=sid,

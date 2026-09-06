@@ -28,7 +28,6 @@ services:
       TRANSFORMERS_OFFLINE: "0"
       HF_DATASETS_OFFLINE: "0"
       HF_HUB_DISABLE_XET: "1"
-      OLLAMA_BASE_URL: http://host.docker.internal:11434
     extra_hosts:
       - "host.docker.internal:host-gateway"
     env_file:
@@ -51,7 +50,6 @@ services:
       PYTHONPATH: "/app"
       API_BASE_URL: http://app:8000
       DATABASE_URL: postgresql://rag:devpass@host.docker.internal:5432/rag_capstone
-      OLLAMA_BASE_URL: http://host.docker.internal:11434
       HF_HUB_DISABLE_XET: "1"
     extra_hosts:
       - "host.docker.internal:host-gateway"

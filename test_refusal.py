@@ -5,7 +5,7 @@ RAG pipeline to check whether the model correctly refuses per SYSTEM_PROMPT
 
 Run: python test_refusal.py
 """
-from src.generate.config import ACTIVE_MODEL, OLLAMA_ACTIVE_MODE
+from src.generate.config import GROQ_ACTIVE_MODEL
 from src.generate.rag_service import answer_query
 
 UNANSWERABLE_QUERIES = [
@@ -15,7 +15,7 @@ UNANSWERABLE_QUERIES = [
 
 
 def main():
-    print(f"Mode: {OLLAMA_ACTIVE_MODE.value} | Model: {ACTIVE_MODEL}\n")
+    print(f"Backend: Groq | Model: {GROQ_ACTIVE_MODEL}\n")
 
     for i, query in enumerate(UNANSWERABLE_QUERIES, start=1):
         print(f"--- Refusal Test {i}: {query}")

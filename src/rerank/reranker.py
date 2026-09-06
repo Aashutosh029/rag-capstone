@@ -22,7 +22,7 @@ from src.rerank.config import (
     RERANK_USE_FP16,
 )
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("kora.baseline")
 
 _reranker_instance: FlagReranker | None = None
 
@@ -40,12 +40,23 @@ def get_reranker() -> FlagReranker:
               f"(cold load — this is the FIRST call; subsequent calls will reuse the singleton)")
         logger.info(f"Loading reranker model: {RERANK_MODEL_NAME} (this happens once)")
         start = time.perf_counter()
+        logger.info(
+            "reranker_load_start wall_timestamp=%s model=%s",
+            time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            RERANK_MODEL_NAME,
+        )
         _reranker_instance = FlagReranker(
             RERANK_MODEL_NAME,
             use_fp16=RERANK_USE_FP16,
             device=RERANK_DEVICE,
         )
         elapsed = time.perf_counter() - start
+        logger.info(
+            "reranker_load_complete wall_timestamp=%s duration_ms=%.3f model=%s",
+            time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            elapsed * 1000,
+            RERANK_MODEL_NAME,
+        )
         print(f"[TIMING] reranker_model_cold_load: {elapsed:.2f}s  ({RERANK_MODEL_NAME})")
         logger.info(f"Reranker model loaded in {elapsed:.2f}s")
     else:

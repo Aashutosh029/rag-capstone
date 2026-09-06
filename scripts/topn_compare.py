@@ -21,7 +21,7 @@ from src.retrieve.hybrid_retriever import (
 from src.rerank.reranker import rerank
 from src.generate.generator import generate
 from src.generate.prompt_builder import SYSTEM_PROMPT, RetrievedChunk, build_prompt
-from src.generate.config import GENERATION_BACKEND
+from src.generate.config import GROQ_ACTIVE_MODEL
 
 SESSION_ID = "e19b6ed0-f922-5ab0-ab3b-3a5e409145af"
 TOP_N_CONFIGS = [15, 8, 5]
@@ -168,7 +168,7 @@ def run_pipeline(query: str, candidates_pool: list, top_n: int):
 # ─────────────────────────────────────────────────────────────────────────────
 hr("═")
 print(f"END-TO-END QUALITY COMPARISON: TOP_N = {TOP_N_CONFIGS}")
-print(f"Session: {SESSION_ID}   FINAL_K={FINAL_K}   Backend={GENERATION_BACKEND}")
+print(f"Session: {SESSION_ID}   FINAL_K={FINAL_K}   Backend=Groq ({GROQ_ACTIVE_MODEL})")
 hr("═")
 print()
 

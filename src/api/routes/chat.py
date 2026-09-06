@@ -46,8 +46,8 @@ def resolve_session_meta(session_id: str | None, conn) -> tuple[str | None, str 
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT MIN(COALESCE(doc_title, page_title, filepath)),
-                       MIN(source_url)
+                SELECT array_agg(DISTINCT COALESCE(doc_title, page_title, filepath)) FILTER (WHERE COALESCE(doc_title, page_title, filepath) IS NOT NULL),
+                       array_agg(DISTINCT source_url) FILTER (WHERE source_url IS NOT NULL)
                 FROM chunks
                 WHERE session_id = %s
                 """,
@@ -55,7 +55,11 @@ def resolve_session_meta(session_id: str | None, conn) -> tuple[str | None, str 
             )
             row = cur.fetchone()
             if row and (row[0] or row[1]):
-                return (row[0] or f"Session {sid_str[:8]}", row[1])
+                titles = row[0] or []
+                surls = row[1] or []
+                title_str = ", ".join(titles[:3]) if titles else f"Session {sid_str[:8]}"
+                surl_str = ", ".join(surls) if surls else None
+                return (title_str, surl_str)
     except Exception:
         pass
 

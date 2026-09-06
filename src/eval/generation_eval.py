@@ -28,7 +28,13 @@ Token budget:
 import asyncio
 import json
 import os
+import sys
 from pathlib import Path
+
+# Ensure UTF-8 output encoding on Windows consoles (mirrors test_phase3_smoke.py).
+# Without this, printing ✅/❌ emoji to a cp1252 console raises UnicodeEncodeError.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
 
 import instructor
 from openai import AsyncOpenAI

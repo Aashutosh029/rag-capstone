@@ -1,33 +1,54 @@
 """
-Quick manual sanity check, not the Phase 5 eval harness.
+Quick manual sanity check for the RAG pipeline across grounding paper sessions.
 Run: python test_phase3_smoke.py
-Pulls the first 3 QA pairs from eval/qa_pairs.jsonl, runs them through
-answer_query, and prints answer + sources so you can eyeball grounding
-before building the full eval pipeline.
+Pulls 3 representative QA pairs across distinct paper sessions from
+eval/session_qa_pairs.jsonl (with real session_ids from eval/session_map.json),
+runs them through answer_query(query, k=5, session_id=sid), and prints
+answer + sources to verify retrieval, reranking, and generation.
 """
 import json
+import sys
 import time
 
-from src.generate.config import ACTIVE_MODEL, OLLAMA_ACTIVE_MODE
+# Ensure UTF-8 output encoding on Windows consoles
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+
+from src.generate.config import GROQ_ACTIVE_MODEL
 from src.generate.rag_service import answer_query
 
-QA_PATH = "eval/qa_pairs.jsonl"
-N_SAMPLES = 3
+QA_PATH = "eval/session_qa_pairs.jsonl"
+SESSION_MAP_PATH = "eval/session_map.json"
+TARGET_PAPERS = ["Yu2024", "Song2026", "Caruzzo2026"]
 
 
 def main():
-    print(f"Mode: {OLLAMA_ACTIVE_MODE.value} | Model: {ACTIVE_MODEL}\n")
+    print(f"Backend: Groq | Model: {GROQ_ACTIVE_MODEL}\n")
+
+    with open(SESSION_MAP_PATH, "r", encoding="utf-8") as f:
+        session_map = json.load(f)
 
     with open(QA_PATH, "r", encoding="utf-8") as f:
-        pairs = [json.loads(line) for line in f][:N_SAMPLES]
+        all_pairs = [json.loads(line) for line in f]
 
-    for i, pair in enumerate(pairs, start=1):
+    selected_pairs = []
+    for paper in TARGET_PAPERS:
+        for p in all_pairs:
+            if p.get("source_paper") == paper and not p.get("negative", False):
+                if paper in session_map:
+                    p["session_id"] = session_map[paper]["session_id"]
+                selected_pairs.append(p)
+                break
+
+    for i, pair in enumerate(selected_pairs, start=1):
         query = pair["question"]
+        session_id = pair["session_id"]
+        source_paper = pair.get("source_paper", "Unknown")
         expected = pair.get("answer", pair.get("expected_answer", "N/A"))
 
-        print(f"--- Q{i}: {query}")
+        print(f"--- Q{i} [{source_paper} - Session {session_id[:8]}]: {query}")
         start = time.time()
-        result = answer_query(query, k=5)
+        result = answer_query(query, k=5, session_id=session_id)
         elapsed = time.time() - start
 
         if result["error"]:
@@ -40,3 +61,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

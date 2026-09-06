@@ -5,6 +5,9 @@ Run: uvicorn src.api.main:app --reload
 Then test: http://127.0.0.1:8000/docs (interactive Swagger UI)
 """
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+import logging
+from pathlib import Path
 import time
 
 from fastapi import Depends, FastAPI, HTTPException, Query
@@ -19,6 +22,28 @@ from src.api.routes.ingest import router as ingest_router
 from src.api.routes.sessions import router as sessions_router
 
 
+_timing_log_path = Path("eval/baseline_performance_timing.log")
+_timing_log_path.parent.mkdir(parents=True, exist_ok=True)
+baseline_logger = logging.getLogger("kora.baseline")
+baseline_logger.setLevel(logging.INFO)
+if not any(
+    isinstance(handler, logging.FileHandler)
+    and Path(handler.baseFilename) == _timing_log_path.resolve()
+    for handler in baseline_logger.handlers
+):
+    _timing_handler = logging.FileHandler(_timing_log_path, encoding="utf-8")
+    _timing_handler.setFormatter(
+        logging.Formatter("%(asctime)sZ %(levelname)s %(message)s")
+    )
+    baseline_logger.addHandler(_timing_handler)
+
+_process_start_wall = datetime.now(timezone.utc)
+baseline_logger.info(
+    "process_start wall_timestamp=%s",
+    _process_start_wall.isoformat(),
+)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Preload BGE-M3 once at startup so the first real request isn't slow.
@@ -27,6 +52,11 @@ async def lifespan(app: FastAPI):
     _t0 = time.perf_counter()
     get_model()
     _t_load = time.perf_counter() - _t0
+    baseline_logger.info(
+        "bge_m3_load_complete wall_timestamp=%s duration_ms=%.3f",
+        datetime.now(timezone.utc).isoformat(),
+        _t_load * 1000,
+    )
     print(f"[TIMING][STARTUP] bge_m3_startup_load: {_t_load:.2f}s  — model now warm, singleton cached.")
     print("[TIMING][STARTUP] API ready.")
     yield
