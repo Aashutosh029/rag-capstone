@@ -1,0 +1,75 @@
+{
+  "wall_total_ms": 127620.9332999988,
+  "isolation_passed": true,
+  "threads": [
+    {
+      "name": "Thread-2 (Song2026)",
+      "session_id": "9d092615-bba3-5421-a47e-40d25969ff7d",
+      "retrieval_ms": 1422.12710000058,
+      "rerank_ms": 110230.13080000055,
+      "total_ms": 111652.25790000113,
+      "n_retrieved": 8,
+      "n_reranked": 5,
+      "chunk_ids": [
+        683,
+        637,
+        651,
+        682,
+        649
+      ],
+      "doc_titles": [
+        "CAR: Query-Guided Confidence-Aware Reranking for Retrieval-Augmented Generation",
+        "CAR: Query-Guided Confidence-Aware Reranking for Retrieval-Augmented Generation",
+        "CAR: Query-Guided Confidence-Aware Reranking for Retrieval-Augmented Generation",
+        "CAR: Query-Guided Confidence-Aware Reranking for Retrieval-Augmented Generation",
+        "CAR: Query-Guided Confidence-Aware Reranking for Retrieval-Augmented Generation"
+      ]
+    },
+    {
+      "name": "Thread-1 (Yu2024)",
+      "session_id": "8a643578-1c49-5f73-a53c-01a0d66077c7",
+      "retrieval_ms": 1806.0560999983863,
+      "rerank_ms": 119032.51200000159,
+      "total_ms": 120838.56809999997,
+      "n_retrieved": 8,
+      "n_reranked": 5,
+      "chunk_ids": [
+        575,
+        574,
+        576,
+        571,
+        601
+      ],
+      "doc_titles": [
+        "Evaluation of Retrieval-Augmented Generation: A Survey",
+        "Evaluation of Retrieval-Augmented Generation: A Survey",
+        "Evaluation of Retrieval-Augmented Generation: A Survey",
+        "Evaluation of Retrieval-Augmented Generation: A Survey",
+        "Evaluation of Retrieval-Augmented Generation: A Survey"
+      ]
+    },
+    {
+      "name": "Thread-3 (Caruzzo2026)",
+      "session_id": "6b01f00a-514e-531f-9f6d-f500c39d5f41",
+      "retrieval_ms": 1632.9786999995122,
+      "rerank_ms": 125984.67859999982,
+      "total_ms": 127617.65729999934,
+      "n_retrieved": 8,
+      "n_reranked": 5,
+      "chunk_ids": [
+        698,
+        693,
+        691,
+        721,
+        695
+      ],
+      "doc_titles": [
+        "Deceptive Grounding: Entity Attribution Failure in Clinical Retrieval-Augmented Generation",
+        "Deceptive Grounding: Entity Attribution Failure in Clinical Retrieval-Augmented Generation",
+        "Deceptive Grounding: Entity Attribution Failure in Clinical Retrieval-Augmented Generation",
+        "Deceptive Grounding: Entity Attribution Failure in Clinical Retrieval-Augmented Generation",
+        "Deceptive Grounding: Entity Attribution Failure in Clinical Retrieval-Augmented Generation"
+      ]
+    }
+  ]
+}

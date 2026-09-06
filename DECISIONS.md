@@ -939,3 +939,141 @@ Direct database sequence inspection revealed the discrepancy:
 **Methodology & Migration Lesson:**
 In PostgreSQL, restoring or copying data with explicit primary key IDs does not automatically advance sequence objects. Any database dump/restore or table replication procedure must include explicit sequence resynchronization (`setval`), particularly in architectures using `ON CONFLICT DO NOTHING`, which can silently swallow primary-key collisions.
 
+---
+
+## [P8 Reliability & Infrastructure] HuggingFace Hub Cache Corruption Incident & Recovery (05 Sep 2026)
+
+**Status:** Diagnosed, resolved, and verified.
+
+**Context & Symptom Chain:**
+During automated baseline latency measurements (`eval/baseline_performance_20260905.md`), backend requests stalled indefinitely during the cross-encoder reranking stage. Requests hung for 2 to 13 minutes per query before terminating with an unhandled exception:
+```
+2026-09-05 11:56:06,075Z INFO request_id=eb2ec9c5dad8 stage=reranking error
+  elapsed_ms=798499.180
+  error=('Connection broken: IncompleteRead(1268142714 bytes read, 1002929138 more expected)',
+         IncompleteRead(1268142714 bytes read, 1002929138 more expected))
+```
+Additionally, every subsequent query repeated the diagnostic log:
+`Loading reranker model: BAAI/bge-reranker-v2-m3 (this happens once)`
+leading to an initial concern that the reranker singleton was failing to persist in memory across requests.
+
+**Root Cause:**
+Inspection of the local HuggingFace cache revealed an incomplete weight blob:
+`~/.cache/huggingface/hub/models--BAAI--bge-reranker-v2-m3/blobs/d9e3e081...5286.incomplete` (~1.2 GB present of ~2.27 GB expected).
+1. An earlier network interruption during initial download had severed the connection mid-stream.
+2. When `FlagReranker.__init__` was subsequently invoked, HuggingFace Hub detected the incomplete blob and attempted to resume/mmap the missing bytes. Because the server process or socket held a stale connection state, it hung for hundreds of seconds before throwing an `IncompleteRead`.
+3. Because the exception occurred before `_reranker_instance` was assigned, the module-level lazy-load guard remained `None`. Every incoming query therefore attempted a fresh model initialization, re-entering the hang loop. This was purely a downstream effect of the corrupted model weight cache, not an application-level singleton or process isolation bug.
+
+**Resolution:**
+1. Stopped the backend service.
+2. Deleted the corrupted reranker cache directory cleanly:
+   ```powershell
+   Remove-Item "$env:USERPROFILE\.cache\huggingface\hub\models--BAAI--bge-reranker-v2-m3" -Recurse -Force
+   ```
+   *(Note: The `BAAI/bge-m3` embedding model cache was untouched as its weights were verified intact).*
+3. Restarted the backend and triggered a clean download during cold start. The full safetensors weight file (`model.safetensors`, 2,271,071,852 bytes) completed downloading in 1,204,468 ms (~20.07 min).
+4. Verified singleton behavior with back-to-back sequential queries: subsequent queries reused the in-memory singleton without re-triggering model load.
+
+**Key Architecture / Environment Takeaway:**
+External model weight downloads from HuggingFace Hub can silently corrupt on partial network failure, leaving `.incomplete` blobs that cause severe downstream hangs (13–20 minutes) on CPU deployments rather than immediate fast-failures. In CPU environments with multi-gigabyte models, robust diagnostic logging (such as `reranker_load_start` and `reranker_load_complete` with explicit timing and error logs) is essential to quickly differentiate physical infrastructure/network corruption from code regressions.
+
+---
+
+## [P8 Evaluation & Performance] Confirmed RAG Pipeline Baseline Measurements (05 Sep 2026)
+
+**Status:** Completed and documented in [`eval/baseline_performance_20260905.md`](file:///d:/Github/rag-capstone/eval/baseline_performance_20260905.md).
+
+**Context:**
+To establish a definitive performance baseline prior to any further runtime or retrieval optimizations, a strict measurement-only run was conducted across 8 warm queries drawn from `eval/session_qa_pairs.jsonl` covering all 5 grounding paper corpora (Irany2026, Yu2024, Wallat2024, Song2026, Caruzzo2026). The pipeline ran under the standard production configuration: `RERANK_ENABLED=true`, `RERANK_TOP_N=8`, `RERANK_TOP_K=5`, CPU inference (`RERANK_DEVICE=cpu`, FP32), and primary generation via Groq Cloud (`openai/gpt-oss-20b`).
+
+**Confirmed Baseline Metrics (Server-Side Latency Across 8 Warm Queries):**
+
+| Pipeline Stage | Min Latency | Median Latency | Max Latency | Mean Latency | Share of Total |
+|---|---|---|---|---|---|
+| **Retrieving** (BGE-M3 Dense + Sparse + RRF) | 424 ms | **463 ms** | 620 ms | 484 ms | ~1.6% |
+| **Reranking** (BGE-reranker-v2-m3, CPU, top-8) | 23,761 ms | **24,678 ms** | 30,897 ms | 26,472 ms | **~91.6%** |
+| **Generating** (Groq Cloud `gpt-oss-20b`) | 1,157 ms | **1,500 ms** | 5,487 ms | 1,934 ms | ~5.6% |
+| **Total Query Latency** | 25,713 ms | **26,741 ms** | 36,848 ms | 28,893 ms | 100.0% |
+
+**Key Findings:**
+1. **Reranking Dominates Wall-Clock Time (~91.6% of total latency):**
+   - On commodity CPU hardware, cross-encoder reranking of 8 candidate chunks requires **~24.7s median** (~3.1s per candidate). This confirms that the P7 optimization lowering `RERANK_TOP_N` from 15 to 8 was necessary to keep latency within usable limits (at top_n=15, reranking would exceed 46s per query).
+2. **Hybrid Retrieval is Highly Performant (~463ms median):**
+   - BGE-M3 dense query embedding consumes the majority of retrieval time (~440–480ms). The `pgvector` HNSW cosine search, JSONB lexical weight extraction, and Reciprocal Rank Fusion together execute in under 25ms.
+3. **Cloud Generation Adds Minimal Overhead (~1.5s median):**
+   - Groq Cloud API latency is fast and consistent, with generation taking ~1.1–1.7s for standard answers, and only scaling to ~5.5s on longer multi-paragraph responses.
+4. **Clean Baseline Reference:**
+   - These numbers provide the authoritative "before" baseline for the capstone report. Any future exploration (e.g., INT8 quantization, ONNX Runtime/OpenVINO CPU inference, or selective reranking triggers) can be measured directly against this 26.7s median target.
+
+---
+
+## [P8 Stage B Verification & Ingestion Update] Multi-URL Ingestion, Full Groq Migration, and Phase 3 Smoke Test Repointing (05 Sep 2026)
+
+**Status:** Completed and verified.
+
+**1. Multi-URL Ingestion (Max 3) Replacing File Drag-and-Drop:**
+- **Context:** The previous UI contained misleading placeholder copy ("Upload documents into this session") implying local file/drag-and-drop ingestion support, which was never connected to the backend. In contrast, the backend ingestion pipeline (`src/api/routes/ingest.py` and `src/ingest/url_ingest.py`) natively handled lists of URLs.
+- **Decision:** Formally replace the file drag-and-drop concept with multi-URL web/arXiv ingestion (capped at 3 URLs per request).
+- **Implementation:**
+  - *Server-Side Validation (`src/api/routes/ingest.py`):* Added a Pydantic `@field_validator("urls")` on `IngestRequest` that strips whitespace, discards empty strings, and rejects requests with >3 URLs with HTTP 422 (`"Maximum 3 URLs allowed per ingestion request."`), along with route-level boundary checks.
+  - *Client-Side UI (`src/ui/app.py`):* Replaced the single `st.text_input` with an `st.text_area` accepting up to 3 URLs (one per line). Added UI validation that blocks submission and alerts the user if >3 URLs are entered.
+  - *UI Copy:* Updated UI text around line 1987 to accurately describe URL-based multi-ingestion ("Ingest research paper or documentation URLs into this session (up to 3 URLs). Kept isolated from other sessions.") rather than document file upload.
+  - *Testing:* Tested and verified via `FastAPI TestClient` for 1 URL (HTTP 200, 1 chunk), 2 URLs (HTTP 200, 4 chunks), 3 URLs (HTTP 200, 8 chunks), and 4 URLs (HTTP 422 rejection).
+
+**2. Full Groq Cloud Migration & Ollama Removal:**
+- **Context:** The hybrid generation architecture previously retained a local Ollama fallback path that was error-prone and unmaintained across environment shifts.
+- **Decision:** Standardize on Groq Cloud API as the primary generation engine. Remove local Ollama client dependencies and fallback mechanisms.
+- **Impact:**
+  - `src/generate/local_client.py` and `src/generate/ollama_client.py` removed.
+  - `test_generation_fallback.py` is officially obsolete and removed from the active regression test suite.
+  - Generation latency remains stable at ~1.2–1.5s per query via Groq Cloud (`openai/gpt-oss-20b`).
+
+**3. Repointing `test_phase3_smoke.py` to the Grounding Paper Corpus:**
+- **Context:** The legacy smoke test queried `eval/qa_pairs.jsonl` (the deprecated FastAPI base corpus) with `session_id=None`. Because the base corpus was decommissioned, every query hit the zero-chunk refusal branch; the test passed without exercising actual retrieval, reranking, or answer synthesis.
+- **Decision:** Repoint `test_phase3_smoke.py` to `eval/session_qa_pairs.jsonl` using valid session IDs loaded from `eval/session_map.json`.
+- **Implementation:** Selected 3 representative questions spanning three distinct research paper sessions (`Yu2024`, `Song2026`, and `Caruzzo2026`). Configured UTF-8 standard output to ensure cross-platform Windows console compatibility.
+- **Verification:** The smoke test now verifies the entire live stack end-to-end:
+  - BGE-M3 hybrid retrieval (dense embedding + pgvector HNSW + sparse JSONB + RRF).
+  - BGE-reranker-v2-m3 cross-encoder candidate scoring.
+  - Groq generation producing grounded, cited responses consistent with reference ground-truth answers.
+
+---
+
+## [P8 Stage C Profiling] Postgres Query Planner Costing & Index Verification (05 Sep 2026)
+
+**Status:** Documented in [`eval/stage_c_profiling_20260905.md`](file:///d:/Github/rag-capstone/eval/stage_c_profiling_20260905.md).
+
+**Key Takeaway / Architecture Finding:**
+- **Cost-Based Sequential Scan vs. HNSW Index Health:** In `EXPLAIN ANALYZE` diagnostics, the PostgreSQL query planner selects a `Seq Scan` (cost 111.59, 2.07 ms) over the HNSW vector index (`chunks_dense_vector_idx`, cost 1596.26) purely because the table currently contains only 492 rows (105 cached 8KB heap pages). The planner cost model correctly deems reading 105 pages sequentially in RAM cheaper than traversing an HNSW graph.
+- **Verification via `enable_seqscan = off`:** Forcing `SET enable_seqscan = off;` confirmed that `chunks_dense_vector_idx` is fully functional and valid, executing the exact dense search query via **HNSW Index Scan in 0.63 ms** with iterative filter evaluation. Evaluators reviewing `EXPLAIN` outputs should note that sequential scan selection reflects optimal cost-based planning at small corpus sizes, not an unindexed or broken vector index. As the corpus scales past the cost crossover threshold (~5,000–10,000+ chunks), the planner will automatically route to the HNSW index without code or schema changes.
+- **Connection Overhead Assessment:** `psycopg2.connect()` without pooling adds ~93 ms median overhead (~20% of the 463 ms retrieval stage, but only 0.34% of total query latency due to 24.7s CPU reranking). Confirmed no code modifications warranted for Stage D; proceeding directly to Stage E.
+
+---
+
+## [P8 Stage F.1 Evaluation] Reranking Effectiveness Ablation (rerank_on vs. rerank_off) & Dependency Pinning (05 Sep 2026)
+
+**Status:** Completed. Data recorded in [`eval/results/session_metrics_rerank_off.json`](file:///d:/Github/rag-capstone/eval/results/session_metrics_rerank_off.json), [`eval/results/session_partial_off.jsonl`](file:///d:/Github/rag-capstone/eval/results/session_partial_off.jsonl), and [`eval/rerank_off_results.jsonl`](file:///d:/Github/rag-capstone/eval/rerank_off_results.jsonl).
+
+**1. Reranking Effectiveness Ablation on Session QA Corpus (19 QA Pairs):**
+- **Methodological Consistency:** Evaluated under identical pipeline settings (`QA_PAIRS_PATH=eval/session_qa_pairs.jsonl`, Generator=`openai/gpt-oss-20b`, RAGAS Faithfulness Judge=`openai/gpt-oss-20b`). Both the P5 retrieval evaluation and this generation ablation evaluate the exact same "pre-rerank" baseline: raw Reciprocal Rank Fusion (RRF) candidate order truncated to top-$k$ (`RERANK_ENABLED=false` passes `candidates[:top_k]` through unscored).
+- **Core Results (15 Positive Grounded Pairs, 4 Negative Out-of-Session Pairs):**
+  - **Negative Refusal Rate:** **100.0%** (4/4 correct refusals) in both `rerank_on` and `rerank_off`. Cross-session isolation is strictly governed by SQL session scoping, with zero dependency on cross-encoder reranking.
+  - **Mean Faithfulness (Blended — all 15 positive pairs):**
+    - `rerank_on`: **0.803**
+    - `rerank_off`: **0.755**
+    - **Delta:** **+0.048 (+4.8 percentage points in favor of reranking)**.
+  - **Mean Faithfulness (Answered-Only):**
+    - `rerank_on`: **0.861** (14 answered pairs)
+    - `rerank_off`: **0.871** (13 answered pairs)
+    - **Delta:** **-0.010 (-1.0 percentage points)**.
+- **Key Empirical Insight (False-Refusal Prevention as Primary Driver):**
+  - The +4.8% blended lift from reranking is driven almost entirely by **false-refusal prevention** rather than improving wording on already-grounded answers.
+  - Without reranking, hybrid RRF occasionally pushes the single vital evidence passage down to ranks 6–8 (e.g. Q1 on *Irany et al.* quality factors). Because the generator only receives top-5 passages, it suffers context starvation and correctly refuses to answer (`"I don't have enough information..."`, faithfulness = 0.000).
+  - With cross-encoder reranking, that passage is promoted from candidate rank 6–8 into the top-3, allowing a complete, grounded answer (faithfulness = 0.800).
+  - On queries where top-5 RRF already contains sufficient context, answered faithfulness is virtually identical (0.861 vs 0.871).
+
+**2. Packaging & Dependency Fix (`langchain-community<0.4.0`):**
+- **Issue:** An unpinned upgrade to `langchain-community 0.4.2` triggered a `ModuleNotFoundError: No module named 'langchain_community.chat_models.vertexai'` during `from ragas.llms.base import InstructorLLM`.
+- **Root Cause:** `langchain-community 0.4.x` removed legacy cloud integration submodules. Although VertexAI is never used in this project (we use Groq via `InstructorLLM`), `ragas 0.4.3` unconditionally imports it at module initialization.
+- **Resolution:** Pinned `langchain-community<0.4.0` (installed `0.3.31`) in virtual environment and explicitly added it to `requirements.txt`.
+

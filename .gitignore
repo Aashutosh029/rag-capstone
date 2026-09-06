@@ -49,9 +49,10 @@ eval/results/
 .coverage
 htmlcov/
 
-# IDEs & OS files
+# IDEs, Frameworks & OS files
 .vscode/
 .idea/
+.streamlit/
 *.swp
 *.swo
 .DS_Store
