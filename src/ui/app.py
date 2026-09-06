@@ -15,6 +15,7 @@ import datetime
 import requests
 import streamlit as st
 import streamlit.components.v1 as components
+from PIL import Image
 
 # Ensure repository root is on sys.path so `import src...` succeeds under Streamlit
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -24,12 +25,33 @@ if str(_REPO_ROOT) not in sys.path:
 API_BASE_URL    = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
 SESSION_MAP_PATH = "eval/session_map.json"
 
+_ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+LOGO_PATH = _ASSETS_DIR / "kora.png"
+_LOGO_IMG = Image.open(LOGO_PATH) if LOGO_PATH.exists() else "\u2697"
+_LOGO_B64 = base64.b64encode(LOGO_PATH.read_bytes()).decode("utf-8") if LOGO_PATH.exists() else ""
+LOGO_DATA_URI = f"data:image/png;base64,{_LOGO_B64}" if _LOGO_B64 else ""
+
+def _icon_uri(name: str) -> str:
+    """Return a base64 data URI for a PNG in the assets directory."""
+    p = _ASSETS_DIR / name
+    return f"data:image/png;base64,{base64.b64encode(p.read_bytes()).decode()}" if p.exists() else ""
+
+# Nav icon data URIs — pure-black silhouette PNGs, dark-mode handled by CSS filter
+_NAV_ICON_CHAT    = _icon_uri("chat (1).png") or _icon_uri("chat.png")
+_NAV_ICON_SOURCE  = _icon_uri("source.png")
+_NAV_ICON_HISTORY = _icon_uri("chathistory.png")
+_NAV_ICON_PROFILE = _icon_uri("user_profile.png")
+
+# Chat avatar image paths (st.chat_message accepts absolute path strings)
+_AVATAR_BOT  = str(_ASSETS_DIR / "kora.png")
+_AVATAR_USER = str(_ASSETS_DIR / "user_avatar.png")
+
 # ─────────────────────────────────────────────────────────────────────────────
 # PAGE CONFIG
 # ─────────────────────────────────────────────────────────────────────────────
 st.set_page_config(
     page_title="Kora",
-    page_icon="⚗",
+    page_icon=_LOGO_IMG,
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -165,6 +187,22 @@ div[data-testid="stDecoration"] { display: none !important; }
     outline: none !important;
 }
 
+/* BaseWeb input & textarea overrides — prevents default Streamlit red/coral focus border */
+[data-baseweb="textarea"],
+[data-baseweb="base-input"],
+div[data-testid="stTextArea"] > div {
+    background-color: var(--surface) !important;
+    border: 1px solid var(--border2) !important;
+    border-radius: var(--radius-sm) !important;
+    transition: border-color .15s, box-shadow .15s !important;
+}
+[data-baseweb="textarea"]:focus-within,
+[data-baseweb="base-input"]:focus-within,
+div[data-testid="stTextArea"] > div:focus-within {
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 3px var(--accent-dim) !important;
+}
+
 /* Remove browser's native password reveal/clear eye icon that pops up on focus/typing (Edge / Windows Chromium) */
 input::-ms-reveal,
 input::-ms-clear,
@@ -208,7 +246,7 @@ input::-webkit-credentials-auto-fill-button {
 }
 
 /* Primary buttons → pill style */
-.stButton > button[kind="primary"], .stFormSubmitButton > button {
+.stButton > button[kind="primary"], .stButton > button[data-testid="stBaseButton-primary"], .stFormSubmitButton > button {
     background-color: var(--accent) !important;
     color: #fff !important;
     border: none !important;
@@ -220,13 +258,13 @@ input::-webkit-credentials-auto-fill-button {
     transition: opacity .15s, transform .1s !important;
     cursor: pointer !important;
 }
-.stButton > button[kind="primary"]:hover, .stFormSubmitButton > button:hover {
+.stButton > button[kind="primary"]:hover, .stButton > button[data-testid="stBaseButton-primary"]:hover, .stFormSubmitButton > button:hover {
     opacity: 0.88 !important;
     transform: translateY(-1px) !important;
 }
 
 /* Secondary / default buttons → pill outline */
-.stButton > button[kind="secondary"], .stButton > button:not([kind]) {
+.stButton > button[kind="secondary"], .stButton > button[data-testid="stBaseButton-secondary"], .stButton > button:not([kind]):not([data-testid="stBaseButton-primary"]) {
     background-color: transparent !important;
     color: var(--text2) !important;
     border: 1px solid var(--border2) !important;
@@ -236,89 +274,167 @@ input::-webkit-credentials-auto-fill-button {
     font-weight: 500 !important;
     transition: border-color .15s, background .15s !important;
 }
-.stButton > button[kind="secondary"]:hover, .stButton > button:not([kind]):hover {
+.stButton > button[kind="secondary"]:hover, .stButton > button[data-testid="stBaseButton-secondary"]:hover, .stButton > button:not([kind]):not([data-testid="stBaseButton-primary"]):hover {
     border-color: var(--accent) !important;
     color: var(--accent) !important;
     background-color: var(--accent-faint) !important;
 }
 
-/* ── Sidebar vertical navigation buttons ─────────────────────────────────── */
+/* ── Sidebar navigation — 2×2 icon-only grid ──────────────────────────────── */
+
+/* Grid container holding the two st.columns wrapping the nav buttons */
 section[data-testid="stSidebar"] div[class*="st-key-nav_"] {
-    margin-bottom: 0.3rem !important;
+    margin-bottom: 0 !important;
 }
 
-section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button {
+/* Center button within the Streamlit column wrapper */
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] div[data-testid="stButton"],
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] .stButton {
+    display: flex !important;
+    justify-content: center !important;
+    align-items: center !important;
     width: 100% !important;
-    min-height: 2.65rem !important;
-    height: 2.65rem !important;
-    border-radius: 10px !important;
-    padding: 0.55rem 0.95rem !important;
+}
+
+/* Base icon button: small rounded-rectangle, centred */
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button {
+    width: 56px !important;
+    min-width: 56px !important;
+    height: 42px !important;
+    min-height: 42px !important;
+    border-radius: 8px !important;
+    padding: 0 !important;
     display: flex !important;
     align-items: center !important;
-    justify-content: flex-start !important;
-    text-align: left !important;
-    font-size: 0.88rem !important;
-    font-weight: 500 !important;
-    letter-spacing: -0.01em !important;
-    transition: all 0.16s cubic-bezier(0.4, 0, 0.2, 1) !important;
+    justify-content: center !important;
+    position: relative !important;
+    overflow: hidden !important;
+    transition: all 0.18s cubic-bezier(0.4, 0, 0.2, 1) !important;
     box-sizing: border-box !important;
+    margin: 0 auto !important;
 }
 
-section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button div[data-testid="stMarkdownContainer"] {
-    display: flex !important;
-    align-items: center !important;
-    justify-content: flex-start !important;
-    width: 100% !important;
-    text-align: left !important;
-}
-
-section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button p {
+/* Hide any text rendered inside the button (label is a space) */
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button p,
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button span,
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button div[data-testid="stMarkdownContainer"] {
+    font-size: 0 !important;
+    line-height: 0 !important;
+    width: 0 !important;
+    height: 0 !important;
     margin: 0 !important;
-    font-size: 0.88rem !important;
-    font-weight: 500 !important;
-    letter-spacing: -0.01em !important;
-    line-height: 1.2 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    display: none !important;
+}
+
+/* Icon image injected via background-image per button key — perfectly centered */
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button::before {
+    content: "" !important;
+    display: block !important;
+    position: absolute !important;
+    top: 50% !important;
+    left: 50% !important;
+    transform: translate(-50%, -50%) !important;
+    width: 22px !important;
+    height: 22px !important;
+    min-width: 22px !important;
+    min-height: 22px !important;
+    background-size: contain !important;
+    background-repeat: no-repeat !important;
+    background-position: center !important;
+    flex-shrink: 0 !important;
+    pointer-events: none !important;
+    z-index: 2 !important;
+}
+
+/* Per-button icon images (light mode: black icons) */
+div[class*="st-key-nav_chat"] button::before    { background-image: var(--nav-icon-chat) !important; }
+div[class*="st-key-nav_ingest"] button::before  { background-image: var(--nav-icon-source) !important; }
+div[class*="st-key-nav_hist"] button::before    { background-image: var(--nav-icon-history) !important; }
+div[class*="st-key-nav_prof"] button::before    { background-image: var(--nav-icon-profile) !important; }
+
+/* Inactive: subtle surface with border */
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button[data-testid="stBaseButton-secondary"],
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button[kind="secondary"],
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button:not([data-testid="stBaseButton-primary"]):not([kind="primary"]) {
+    background: color-mix(in srgb, var(--surface) 82%, transparent) !important;
+    border: 1.5px solid color-mix(in srgb, var(--border) 92%, transparent) !important;
+    box-shadow: 0 1px 3px rgba(0,0,0,.07) !important;
+}
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button[data-testid="stBaseButton-secondary"]:hover,
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button[kind="secondary"]:hover,
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button:not([data-testid="stBaseButton-primary"]):not([kind="primary"]):hover {
+    background: color-mix(in srgb, var(--surface2) 92%, var(--accent-faint)) !important;
+    border-color: color-mix(in srgb, var(--accent) 46%, var(--border2)) !important;
+    transform: scale(1.07) !important;
+    box-shadow: 0 4px 14px rgba(0,0,0,.14) !important;
+}
+
+/* Active: accent tint + accent border (not solid fill) */
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button[data-testid="stBaseButton-primary"],
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button[kind="primary"] {
+    background: var(--nav-active) !important;
+    border: 2px solid var(--accent) !important;
+    box-shadow: 0 0 0 3px var(--accent-dim), 0 3px 10px var(--accent-dim) !important;
+}
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button[data-testid="stBaseButton-primary"]:hover,
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button[kind="primary"]:hover {
+    filter: brightness(1.05) !important;
+    transform: scale(1.05) !important;
+}
+/* Keep icon visible on active in light mode (accent bg is light, icon stays dark) */
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button[data-testid="stBaseButton-primary"]::before,
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button[kind="primary"]::before {
+    filter: none !important;
+}
+
+/* Dark mode: invert black silhouettes to white so they're visible on dark sidebar */
+@media (prefers-color-scheme: dark) {
+    section[data-testid="stSidebar"] div[class*="st-key-nav_"] button::before {
+        filter: invert(1) !important;
+    }
+    /* Active dark: accent tint is semi-transparent so icon must remain inverted */
+    section[data-testid="stSidebar"] div[class*="st-key-nav_"] button[data-testid="stBaseButton-primary"]::before,
+    section[data-testid="stSidebar"] div[class*="st-key-nav_"] button[kind="primary"]::before {
+        filter: invert(1) !important;
+    }
+}
+[data-theme="dark"] section[data-testid="stSidebar"] div[class*="st-key-nav_"] button::before,
+[data-theme="dark"] section[data-testid="stSidebar"] div[class*="st-key-nav_"] button[data-testid="stBaseButton-primary"]::before,
+[data-theme="dark"] section[data-testid="stSidebar"] div[class*="st-key-nav_"] button[kind="primary"]::before,
+[data-base="dark"] section[data-testid="stSidebar"] div[class*="st-key-nav_"] button::before,
+[data-base="dark"] section[data-testid="stSidebar"] div[class*="st-key-nav_"] button[data-testid="stBaseButton-primary"]::before {
+    filter: invert(1) !important;
+}
+
+/* Chat message custom avatars */
+div[data-testid="stChatMessage"] div[data-testid*="stChatMessageAvatar"] {
+    background: var(--surface2) !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 50% !important;
     display: flex !important;
     align-items: center !important;
-    gap: 0.65rem !important;
+    justify-content: center !important;
+    box-shadow: 0 1px 2px rgba(0,0,0,.06) !important;
+    padding: 2px !important;
+    box-sizing: border-box !important;
+    overflow: hidden !important;
 }
-
-/* Inactive button: clean surface with subtle border */
-section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button[kind="secondary"],
-section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button:not([kind="primary"]) {
-    background-color: var(--surface) !important;
-    color: var(--text2) !important;
-    border: 1px solid var(--border) !important;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04) !important;
+div[data-testid="stChatMessage"] div[data-testid*="stChatMessageAvatar"] img {
+    object-fit: contain !important;
+    width: 100% !important;
+    height: 100% !important;
 }
-
-section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button[kind="secondary"]:hover,
-section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button:not([kind="primary"]):hover {
-    background-color: var(--surface2) !important;
-    color: var(--text) !important;
-    border-color: var(--border2) !important;
-    transform: translateY(-1px) !important;
-    box-shadow: 0 3px 6px rgba(0, 0, 0, 0.08) !important;
+/* Invert only user silhouette in dark mode, preserve full-color Kora bot avatar */
+@media (prefers-color-scheme: dark) {
+    div[data-testid="stChatMessage"] div[data-testid*="stChatMessageAvatarUser"] img {
+        filter: invert(1) !important;
+    }
 }
-
-/* Active button: rich accent fill with subtle glow and crisp text */
-section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button[kind="primary"] {
-    background: linear-gradient(135deg, var(--accent) 0%, #1d4ed8 100%) !important;
-    color: #ffffff !important;
-    border: 1px solid rgba(255, 255, 255, 0.22) !important;
-    font-weight: 600 !important;
-    box-shadow: 0 3px 10px var(--accent-dim), 0 1px 3px rgba(0, 0, 0, 0.12) !important;
-}
-
-section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button[kind="primary"] p {
-    color: #ffffff !important;
-    font-weight: 600 !important;
-}
-
-section[data-testid="stSidebar"] div[class*="st-key-nav_"] > button[kind="primary"]:hover {
-    opacity: 0.95 !important;
-    transform: translateY(-1px) !important;
-    box-shadow: 0 5px 14px var(--accent-dim), 0 2px 4px rgba(0, 0, 0, 0.16) !important;
+[data-theme="dark"] div[data-testid="stChatMessage"] div[data-testid*="stChatMessageAvatarUser"] img,
+[data-base="dark"] div[data-testid="stChatMessage"] div[data-testid*="stChatMessageAvatarUser"] img {
+    filter: invert(1) !important;
 }
 
 /* Selectbox */
@@ -619,6 +735,31 @@ div[data-testid="stForm"] {
 </style>
 """, unsafe_allow_html=True)
 
+# ── Inject nav icon data-URIs as CSS custom properties & direct button rules ──
+# The static CSS references var(--nav-icon-*); we define both the variables
+# and direct per-key rules so browser icon rendering is guaranteed.
+st.markdown(f"""
+<style>
+:root {{
+    --nav-icon-chat:    url("{_NAV_ICON_CHAT}");
+    --nav-icon-source:  url("{_NAV_ICON_SOURCE}");
+    --nav-icon-history: url("{_NAV_ICON_HISTORY}");
+    --nav-icon-profile: url("{_NAV_ICON_PROFILE}");
+}}
+div[class*="st-key-nav_chat"] button::before,
+div.st-key-nav_chat button::before {{ background-image: url("{_NAV_ICON_CHAT}") !important; }}
+
+div[class*="st-key-nav_ingest"] button::before,
+div.st-key-nav_ingest button::before {{ background-image: url("{_NAV_ICON_SOURCE}") !important; }}
+
+div[class*="st-key-nav_hist"] button::before,
+div.st-key-nav_hist button::before {{ background-image: url("{_NAV_ICON_HISTORY}") !important; }}
+
+div[class*="st-key-nav_prof"] button::before,
+div.st-key-nav_prof button::before {{ background-image: url("{_NAV_ICON_PROFILE}") !important; }}
+</style>
+""", unsafe_allow_html=True)
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # DATA & ERROR HELPERS
@@ -667,7 +808,7 @@ def load_grounding_sessions() -> dict:
 _MISSING = object()
 
 _RETRIEVAL_PATH = "eval/results/retrieval_metrics.json"
-_SESSION_PATH   = "eval/results/session_metrics_rerank_on.json"
+_SESSION_PATH   = "eval/results/retest_20260906/session_metrics_rerank_on.json"
 
 
 def _fmt_mtime(path: str) -> str:
@@ -766,18 +907,13 @@ def load_eval_results() -> dict:
             results["errors"].append(msg)
             results["p6_session"] = None
 
-    # ── Staleness date: use the older of the two file mtimes ─────────────────
-    if mtimes:
-        results["as_of"] = min(mtimes)   # min = earlier date string (lexicographic for 'DD Mon YYYY' is unreliable, use timestamp)
-        # Re-derive properly using timestamps so comparison is unambiguous
-        raw_times = []
-        if os.path.exists(_RETRIEVAL_PATH):
-            raw_times.append(os.path.getmtime(_RETRIEVAL_PATH))
-        if os.path.exists(_SESSION_PATH):
-            raw_times.append(os.path.getmtime(_SESSION_PATH))
-        if raw_times:
-            oldest_ts = min(raw_times)
-            results["as_of"] = datetime.datetime.fromtimestamp(oldest_ts).strftime("%d %b %Y")
+    # ── Staleness date: reflect the session faithfulness results file ────────
+    if os.path.exists(_SESSION_PATH):
+        ts = os.path.getmtime(_SESSION_PATH)
+        results["as_of"] = datetime.datetime.fromtimestamp(ts).strftime("%d %b %Y")
+    elif os.path.exists(_RETRIEVAL_PATH):
+        ts = os.path.getmtime(_RETRIEVAL_PATH)
+        results["as_of"] = datetime.datetime.fromtimestamp(ts).strftime("%d %b %Y")
 
     return results
 
@@ -829,7 +965,8 @@ def load_custom_sessions(grounding_ids: set) -> dict:
             cur.execute("""
                 SELECT session_id, COUNT(*) AS chunk_count,
                        MIN(doc_title) AS sample_title, MIN(filepath) AS sample_filepath,
-                       array_agg(DISTINCT source_url) FILTER (WHERE source_url IS NOT NULL) AS source_urls
+                       array_agg(DISTINCT source_url) FILTER (WHERE source_url IS NOT NULL) AS source_urls,
+                       array_agg(DISTINCT doc_title) FILTER (WHERE doc_title IS NOT NULL) AS doc_titles
                 FROM chunks
                 WHERE session_id IS NOT NULL
                   AND user_id = %s
@@ -838,11 +975,14 @@ def load_custom_sessions(grounding_ids: set) -> dict:
             """, (user_id,))
             rows = cur.fetchall()
         conn.close()
-        for sid_raw, count, title, fpath, surls in rows:
+        for sid_raw, count, title, fpath, surls, doc_titles in rows:
             sid = str(sid_raw)
             if sid in grounding_ids:
                 continue
-            display = title or fpath or f"Session {sid[:8]}"
+            if doc_titles and len(doc_titles) > 1:
+                display = ", ".join(doc_titles[:3])
+            else:
+                display = title or fpath or f"Session {sid[:8]}"
             out[sid] = {
                 "session_id":   sid,
                 "title":        display,
@@ -1163,8 +1303,8 @@ if not is_authed:
         if auth_tab == "sign_in":
             with st.form("login_form", clear_on_submit=False):
                 st.markdown(f"""
-                <div style="display:flex;align-items:center;gap:.65rem;margin-bottom:0.9rem;">
-                  {BEAKER_SVG_LG}
+                <div style="display:flex;align-items:center;gap:0.6rem;margin-bottom:0.9rem;">
+                  <img src="{LOGO_DATA_URI}" alt="Kora" style="height:38px;width:auto;object-fit:contain;" />
                   <span style="font-weight:700;font-size:1.35rem;color:var(--text);letter-spacing:-0.02em;">Kora</span>
                 </div>
                 <div class="login-heading">Sign in</div>
@@ -1209,8 +1349,8 @@ if not is_authed:
         elif auth_tab == "create_account":
             with st.form("register_form", clear_on_submit=False):
                 st.markdown(f"""
-                <div style="display:flex;align-items:center;gap:.65rem;margin-bottom:0.9rem;">
-                  {BEAKER_SVG_LG}
+                <div style="display:flex;align-items:center;gap:0.6rem;margin-bottom:0.9rem;">
+                  <img src="{LOGO_DATA_URI}" alt="Kora" style="height:38px;width:auto;object-fit:contain;" />
                   <span style="font-weight:700;font-size:1.35rem;color:var(--text);letter-spacing:-0.02em;">Kora</span>
                 </div>
                 <div class="login-heading">Create account</div>
@@ -1304,8 +1444,8 @@ if not is_authed:
             step = st.session_state.get("reset_step", 1)
             with st.form("reset_password_form", clear_on_submit=False):
                 st.markdown(f"""
-                <div style="display:flex;align-items:center;gap:.65rem;margin-bottom:0.9rem;">
-                  {BEAKER_SVG_LG}
+                <div style="display:flex;align-items:center;gap:0.6rem;margin-bottom:0.9rem;">
+                  <img src="{LOGO_DATA_URI}" alt="Kora" style="height:38px;width:auto;object-fit:contain;" />
                   <span style="font-weight:700;font-size:1.35rem;color:var(--text);letter-spacing:-0.02em;">Kora</span>
                 </div>
                 <div class="login-heading">Reset password</div>
@@ -1492,30 +1632,38 @@ with st.sidebar:
     # Wordmark
     st.markdown(f"""
     <div class="wordmark">
-      {BEAKER_SVG}
+      <img src="{LOGO_DATA_URI}" alt="Kora" style="height:26px;width:auto;object-fit:contain;" />
       <span>Kora</span>
     </div>
     """, unsafe_allow_html=True)
 
-    # Nav
+    # Nav - 2x2 icon-only grid
     page = st.session_state["page"]
     st.markdown('<div class="section-label">Navigation</div>', unsafe_allow_html=True)
 
-    if st.button("💬   Chat", key="nav_chat", help="Chat with documents", type="primary" if page == "chat" else "secondary", use_container_width=True):
-        st.session_state["page"] = "chat"
-        st.rerun()
+    _nav_col1, _nav_col2 = st.columns(2, gap="small")
+    with _nav_col1:
+        if st.button(" ", key="nav_chat", help="Chat",
+                     type="primary" if page == "chat" else "secondary"):
+            st.session_state["page"] = "chat"
+            st.rerun()
+    with _nav_col2:
+        if st.button(" ", key="nav_ingest", help="Add Sources",
+                     type="primary" if page == "ingest" else "secondary"):
+            st.session_state["page"] = "ingest"
+            st.rerun()
 
-    if st.button("⬆   Add Sources", key="nav_ingest", help="Upload and ingest documents", type="primary" if page == "ingest" else "secondary", use_container_width=True):
-        st.session_state["page"] = "ingest"
-        st.rerun()
-
-    if st.button("🕐   Chat History", key="nav_hist", help="View query and session history", type="primary" if page == "history" else "secondary", use_container_width=True):
-        st.session_state["page"] = "history"
-        st.rerun()
-
-    if st.button("👤   Profile", key="nav_prof", help="Manage user profile and account", type="primary" if page == "profile" else "secondary", use_container_width=True):
-        st.session_state["page"] = "profile"
-        st.rerun()
+    _nav_col3, _nav_col4 = st.columns(2, gap="small")
+    with _nav_col3:
+        if st.button(" ", key="nav_hist", help="Chat History",
+                     type="primary" if page == "history" else "secondary"):
+            st.session_state["page"] = "history"
+            st.rerun()
+    with _nav_col4:
+        if st.button(" ", key="nav_prof", help="Profile",
+                     type="primary" if page == "profile" else "secondary"):
+            st.session_state["page"] = "profile"
+            st.rerun()
 
     st.markdown('<hr/>', unsafe_allow_html=True)
 
@@ -1728,7 +1876,7 @@ if is_authed and st.session_state["page"] == "chat":
       <div>
         <h1 style="font-size:1.5rem;font-weight:700;color:var(--text);margin:0 0 .2rem;">Chat</h1>
         <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;">
-          <span class="badge badge-accent">{BEAKER_SVG_SM} {selected_label[:45]}{'…' if len(selected_label)>45 else ''}</span>
+          <span class="badge badge-accent">{selected_label[:45]}{'…' if len(selected_label)>45 else ''}</span>
         </div>
       </div>
     </div>
@@ -1748,7 +1896,7 @@ if is_authed and st.session_state["page"] == "chat":
 
     for msg_idx, msg in enumerate(st.session_state["messages"]):
         role = msg.get("role", "assistant")
-        avatar = "user" if role == "user" else "assistant"
+        avatar = _AVATAR_USER if role == "user" else _AVATAR_BOT
         with st.chat_message(role, avatar=avatar):
             if role == "user":
                 editing = st.session_state.get("_edit_msg_idx") == msg_idx
@@ -1854,7 +2002,7 @@ if is_authed and st.session_state["page"] == "chat":
 
                 # Backend caption
                 if msg.get("generation_backend") and not msg.get("is_refusal"):
-                    bname = "Groq Cloud" if msg["generation_backend"] == "groq" else "Local Ollama (Phi-3 Mini)"
+                    bname = "Groq Cloud"
                     st.caption(f"Generated via {bname}")
 
     # ── Chat input
@@ -1865,7 +2013,7 @@ if is_authed and st.session_state["page"] == "chat":
     }
 
     def _run_query(query: str, regen_idx: int | None = None):
-        with st.chat_message("assistant", avatar="assistant"):
+        with st.chat_message("assistant", avatar=_AVATAR_BOT):
             placeholder = st.empty()
 
             def _stage(s: str):
@@ -1961,7 +2109,7 @@ if is_authed and st.session_state["page"] == "chat":
     user_query = st.chat_input("Ask about your documents…")
     if user_query:
         st.session_state["messages"].append({"role": "user", "content": user_query})
-        with st.chat_message("user", avatar="user"):
+        with st.chat_message("user", avatar=_AVATAR_USER):
             st.markdown(user_query)
         _run_query(user_query)
 
@@ -1977,7 +2125,7 @@ elif is_authed and st.session_state["page"] == "ingest":
       Add sources
     </h1>
     <p style="color:var(--text3);font-size:.9rem;margin-bottom:0.75rem;">
-      Upload documents into this session. Kept isolated from other sessions.
+      Ingest research paper or documentation URLs into this session (up to 3 URLs). Kept isolated from other sessions.
     </p>
     """, unsafe_allow_html=True)
 
@@ -2027,30 +2175,41 @@ elif is_authed and st.session_state["page"] == "ingest":
     )
     st.session_state["ingest_corpus_label"] = corpus_label_input
 
-    # ── Row 3: URL ingest form
+    # ── Row 3: URL ingest form (up to 3 URLs)
     with st.form("ingest_form", clear_on_submit=True):
-        url_input = st.text_input(
-            "Source URL",
-            placeholder="https://arxiv.org/abs/2307.09288",
+        st.markdown("""
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.35rem;">
+          <span style="font-size:0.83rem;font-weight:600;color:var(--text2);">Source URLs <span style="font-weight:400;color:var(--text3);">(one per line, up to 3)</span></span>
+          <span class="badge badge-accent" style="font-size:0.72rem;padding:0.15rem 0.5rem;">Max 3 URLs</span>
+        </div>
+        """, unsafe_allow_html=True)
+        urls_input = st.text_area(
+            "Source URLs",
+            placeholder="1. https://arxiv.org/abs/2307.09288\n2. https://arxiv.org/abs/2405.07437  (optional)\n3. https://en.wikipedia.org/wiki/... (optional)",
             label_visibility="collapsed",
+            height=110,
+            help="Enter up to 3 URLs to ingest into this session (one per line). Blank lines are ignored.",
         )
-        ingest_submitted = st.form_submit_button("⬆ Ingest URL", type="primary", use_container_width=True)
-
+        ingest_submitted = st.form_submit_button("⬆ Ingest Sources", type="primary", use_container_width=True)
 
     if ingest_submitted:
-        url_clean = url_input.strip() if url_input else ""
-        if not url_clean:
-            st.warning("Paste a URL above before submitting.")
+        raw_lines = urls_input.splitlines() if urls_input else []
+        urls_clean = [u.strip() for u in raw_lines if u.strip()]
+        if not urls_clean:
+            st.warning("Enter at least one URL above before submitting.")
+        elif len(urls_clean) > 3:
+            st.error(f"✕ Maximum 3 URLs allowed per ingestion (found {len(urls_clean)}). Please remove extra URLs.")
         else:
-            # Optimistically add to list as 'embedding'
-            st.session_state["ingest_sources"].append({"url": url_clean, "title": url_clean, "status": "embedding"})
-            with st.spinner("Ingesting…"):
+            # Optimistically add all to list as 'embedding'
+            for u in urls_clean:
+                st.session_state["ingest_sources"].append({"url": u, "title": u, "status": "embedding"})
+            with st.spinner(f"Ingesting {len(urls_clean)} source{'s' if len(urls_clean) > 1 else ''}…"):
                 try:
                     ingest_resp = requests.post(
                         f"{API_BASE_URL}/ingest",
-                        json={"urls": [url_clean], "session_id": ingest_sid},
+                        json={"urls": urls_clean, "session_id": ingest_sid},
                         headers=_headers,
-                        timeout=300,
+                        timeout=600,
                     )
                     if ingest_resp.status_code == 401:
                         # Token expired mid-session
@@ -2059,48 +2218,57 @@ elif is_authed and st.session_state["page"] == "ingest":
                         result = ingest_resp.json()
                         ingested = result.get("ingested", [])
                         failed   = result.get("failed", [])
-                        # Update last entry in ingest_sources with real metadata
-                        if ingested:
-                            item = ingested[0]
+
+                        # Process successfully ingested sources
+                        for item in ingested:
+                            item_url = item.get("url") or ""
                             for src in reversed(st.session_state["ingest_sources"]):
-                                if src["url"] == url_clean:
+                                if src["status"] == "embedding" and (
+                                    src["url"] == item_url
+                                    or item_url.endswith(src["url"].split("://")[-1])
+                                    or src["url"].endswith(item_url.split("://")[-1])
+                                ):
                                     src["status"]   = "indexed"
-                                    src["title"]    = item.get("title") or url_clean
+                                    src["title"]    = item.get("title") or src["url"]
                                     src["n_chunks"] = item.get("n_chunks", 0)
-                                    src["url"]      = item.get("url") or url_clean
+                                    src["url"]      = item.get("url") or src["url"]
                                     break
+                        if ingested:
                             st.session_state["active_session_id"] = ingest_sid
-                        elif failed:
-                            failed_item = failed[0]
-                            err_msg   = failed_item.get("error", "Unknown error")
-                            err_type  = failed_item.get("error_type", "")
+
+                        # Process failed sources
+                        for failed_item in failed:
+                            f_url = failed_item.get("url") or ""
+                            err_msg = failed_item.get("error", "Unknown error")
+                            err_type = failed_item.get("error_type", "")
                             if err_type == "already_exists":
-                                # Remove the optimistic entry — nothing was written
                                 st.session_state["ingest_sources"] = [
                                     s for s in st.session_state["ingest_sources"]
-                                    if s["url"] != url_clean
+                                    if s["url"] != f_url and not (f_url and f_url in s["url"])
                                 ]
-                                st.warning(f"⚠ Already ingested: **{url_clean}** is already in this session. Delete it first to re-ingest.")
+                                st.warning(f"⚠ Already ingested: **{f_url}** is already in this session. Delete it first to re-ingest.")
                             else:
                                 for src in reversed(st.session_state["ingest_sources"]):
-                                    if src["url"] == url_clean:
+                                    if src["status"] == "embedding" and (
+                                        src["url"] == f_url
+                                        or (f_url and f_url in src["url"])
+                                    ):
                                         src["status"] = "error"
                                         src["error"]  = err_msg
                                         break
                         st.rerun()
                     else:
+                        err_text = ingest_resp.text[:140]
                         for src in reversed(st.session_state["ingest_sources"]):
-                            if src["url"] == url_clean:
+                            if src["status"] == "embedding":
                                 src["status"] = "error"
-                                src["error"]  = ingest_resp.text[:120]
-                                break
-                        st.error(f"Ingest failed ({ingest_resp.status_code}): {ingest_resp.text}")
+                                src["error"]  = err_text
+                        st.error(f"Ingest failed ({ingest_resp.status_code}): {_parse_error_detail(ingest_resp, err_text)}")
                 except Exception as exc:
                     for src in reversed(st.session_state["ingest_sources"]):
-                        if src["url"] == url_clean:
+                        if src["status"] == "embedding":
                             src["status"] = "error"
                             src["error"]  = str(exc)[:120]
-                            break
                     st.error(f"Could not reach backend: {exc}")
 
     # ── Source list
@@ -2188,9 +2356,8 @@ elif is_authed and st.session_state["page"] == "ingest":
 # ─────────────────────────────────────────────────────────────────────────────
 elif is_authed and st.session_state["page"] == "history":
 
-    st.markdown(f"""
-    <h1 style="font-size:1.5rem;font-weight:700;color:var(--text);margin:0 0 .2rem;display:flex;align-items:center;gap:0.5rem;">
-      {BEAKER_SVG}
+    st.markdown("""
+    <h1 style="font-size:1.5rem;font-weight:700;color:var(--text);margin:0 0 .2rem;">
       Chat history
     </h1>
     <p style="color:var(--text3);font-size:.9rem;margin-bottom:1.25rem;">
@@ -2230,9 +2397,16 @@ elif is_authed and st.session_state["page"] == "history":
         for item in history_data:
             s_key = item.get("session_id") or item.get("session_label") or "Base Corpus"
             if s_key not in grouped:
+                # Resolve all distinct source URLs and title from session metadata if available
+                cs = _custom_sessions.get(s_key, {})
+                s_urls = list(cs.get("source_urls") or [])
+                if not s_urls and item.get("source_url"):
+                    s_urls = [u.strip() for u in item["source_url"].split(",") if u.strip()]
+
+                s_label = cs.get("title") or item.get("session_label") or (f"Session {str(s_key)[:8]}" if item.get("session_id") else "Base Corpus")
                 grouped[s_key] = {
-                    "label": item.get("session_label") or (f"Session {str(s_key)[:8]}" if item.get("session_id") else "Base Corpus"),
-                    "source_url": item.get("source_url"),
+                    "label": s_label,
+                    "source_urls": s_urls,
                     "items": [],
                 }
             grouped[s_key]["items"].append(item)
@@ -2240,15 +2414,19 @@ elif is_authed and st.session_state["page"] == "history":
         # Render each session group
         for s_key, group in grouped.items():
             g_label = group["label"]
-            g_source = group["source_url"]
+            g_sources = group["source_urls"]
             items = group["items"]
             count = len(items)
 
             with st.expander(f"📁 {g_label} · ({count} {'query' if count==1 else 'queries'})", expanded=True):
-                if g_source:
+                if g_sources:
+                    source_links = " &nbsp;·&nbsp; ".join(
+                        f'<a href="{u}" target="_blank" style="color:var(--accent);text-decoration:none;">{u}</a>'
+                        for u in g_sources
+                    )
                     st.markdown(
-                        f'<div style="font-size:0.8rem;color:var(--text3);margin-bottom:0.75rem;">'
-                        f'🔗 Source: <a href="{g_source}" target="_blank" style="color:var(--accent);text-decoration:none;">{g_source}</a>'
+                        f'<div style="font-size:0.8rem;color:var(--text3);margin-bottom:0.75rem;line-height:1.5;">'
+                        f'🔗 Source{"s" if len(g_sources) > 1 else ""}: {source_links}'
                         f'</div>',
                         unsafe_allow_html=True,
                     )
