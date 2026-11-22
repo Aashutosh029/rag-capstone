@@ -1,0 +1,31 @@
+# docker-compose.demo.yml
+# Demo overlay: self-contained image (no bind-mounts), no live-reload.
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.demo.yml build --no-cache
+#   docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d
+#
+# What this overrides:
+#   app  - strips --reload / --reload-dir; keeps only the hf_cache named volume
+#   ui   - strips --server.runOnSave=true; removes all bind-mounts
+
+services:
+  app:
+    command:
+      - "uvicorn"
+      - "src.api.main:app"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8000"
+    volumes: !reset
+      - hf_cache:/root/.cache/huggingface
+
+  ui:
+    command:
+      - "streamlit"
+      - "run"
+      - "src/ui/app.py"
+      - "--server.port=8501"
+      - "--server.address=0.0.0.0"
+      - "--server.headless=true"
+    volumes: !reset []
