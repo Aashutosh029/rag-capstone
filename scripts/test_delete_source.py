@@ -16,7 +16,11 @@ LOCAL_DSN = os.getenv("DATABASE_URL",  "postgresql://rag:devpass@localhost:5432/
 TEST_URL  = "https://arxiv.org/abs/1706.03762"  # Attention is All You Need — small, fast
 
 # ── 1. Auth ──────────────────────────────────────────────────────────────────
-resp = requests.post(f"{BASE_URL}/auth/login", data={"username": "admin", "password": "admin123"})
+test_user = os.getenv("TEST_USERNAME")
+test_password = os.getenv("TEST_PASSWORD")
+if not test_user or not test_password:
+    raise RuntimeError("Set TEST_USERNAME and TEST_PASSWORD to an explicitly provisioned test account.")
+resp = requests.post(f"{BASE_URL}/auth/login", data={"username": test_user, "password": test_password})
 assert resp.status_code == 200, f"Login failed: {resp.text}"
 token   = resp.json()["access_token"]
 headers = {"Authorization": f"Bearer {token}"}

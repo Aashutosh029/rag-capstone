@@ -2,11 +2,14 @@ import json
 import os
 import uuid
 from datetime import datetime
+from functools import partial
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from src.auth.dependencies import get_current_user
+from src.auth.session_authorization import ensure_session_access
 from src.generate.rag_service_stream import answer_query_stream
 from src.retrieve.hybrid_retriever import get_connection
 
@@ -26,7 +29,17 @@ def parse_valid_uuid(session_id: str | None) -> str | None:
 
 def resolve_session_meta(session_id: str | None, conn) -> tuple[str | None, str | None]:
     if not session_id:
-        return ("Base Corpus", None)
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT category FROM chunks WHERE session_id IS NULL AND category IS NOT NULL LIMIT 1;")
+                row = cur.fetchone()
+                if row and row[0]:
+                    cat = row[0]
+                    cat_name = "SciFact" if cat.lower() == "scifact" else cat.capitalize()
+                    return (f"{cat_name} Corpus", None)
+        except Exception:
+            pass
+        return ("SciFact Corpus", None)
 
     sid_str = str(session_id).strip()
 
@@ -103,42 +116,106 @@ def log_chat_history(
         print(f"[CHAT_HISTORY] Logging failed (non-fatal): {exc}", flush=True)
 
 
-def stream_query_and_log(
+async def stream_query_and_log(
     query: str,
     k: int = 5,
     session_id: str | None = None,
     current_user: str = "anonymous",
 ):
-    final_answer = None
-    for line in answer_query_stream(query, k=k, session_id=session_id):
-        yield line
-        try:
-            data = json.loads(line)
-            stage = data.get("stage")
-            if stage == "done":
-                final_answer = data.get("answer") or ""
-            elif stage == "error":
-                final_answer = f"Error: {data.get('detail', 'Unknown error')}"
-        except Exception:
-            pass
+    terminal_outcome = None
+    done_answer = None
+    inner = answer_query_stream(query, k=k, session_id=session_id)
 
-    # Fire-and-forget logging after response is fully generated and streamed
-    if final_answer is not None:
+    def _next_inner():
         try:
-            log_chat_history(
-                username=current_user,
-                session_id=session_id,
-                query=query,
-                answer=final_answer,
-            )
-        except Exception as exc:
-            print(f"[CHAT_HISTORY] Stream log error (non-fatal): {exc}", flush=True)
+            return True, next(inner)
+        except StopIteration:
+            return False, None
+
+    try:
+        while True:
+            try:
+                has_line, line = await anyio.to_thread.run_sync(_next_inner)
+            except BaseException:
+                terminal_outcome = "error"
+                done_answer = None
+                raise
+            if not has_line:
+                break
+
+            if terminal_outcome is not None:
+                yield line
+            else:
+                try:
+                    data = json.loads(line)
+                    if isinstance(data, dict):
+                        stage = data.get("stage")
+                        if stage == "error":
+                            terminal_outcome = "error"
+                        elif stage == "done":
+                            answer = data.get("answer")
+                            error = data.get("error")
+                            if error is not None:
+                                terminal_outcome = "error"
+                            elif not isinstance(answer, str) or not answer.strip():
+                                terminal_outcome = "malformed_done"
+                            else:
+                                terminal_outcome = "done"
+                                done_answer = answer
+                except (json.JSONDecodeError, TypeError, AttributeError):
+                    pass
+
+                yield line
+    finally:
+        try:
+            close_inner = getattr(inner, "close", None)
+            if close_inner is not None:
+                close_inner()
+        except BaseException:
+            terminal_outcome = "error"
+            done_answer = None
+            raise
+        finally:
+            if terminal_outcome == "done" and done_answer is not None:
+                try:
+                    await anyio.to_thread.run_sync(
+                        partial(
+                            log_chat_history,
+                            username=current_user,
+                            session_id=session_id,
+                            query=query,
+                            answer=done_answer,
+                        )
+                    )
+                except Exception as exc:
+                    print(f"[CHAT_HISTORY] Stream log error (non-fatal): {exc}", flush=True)
 
 
 class QueryRequest(BaseModel):
-    query: str
-    k: int = 5
+    query: str = Field(min_length=1)
+    k: int = Field(default=5, ge=1, le=10)
     session_id: str | None = None
+
+    @field_validator("query")
+    @classmethod
+    def validate_query(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Query cannot be empty")
+        return value
+
+    @field_validator("session_id")
+    @classmethod
+    def validate_session_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            return None
+        try:
+            return str(uuid.UUID(value))
+        except (ValueError, AttributeError):
+            raise ValueError("session_id must be a valid UUID")
 
 
 class QueryResponse(BaseModel):
@@ -171,6 +248,7 @@ def query_endpoint(req: QueryRequest, current_user: str = Depends(get_current_us
     Run the RAG pipeline (retrieve → rerank → generate) and stream stage
     transitions as newline-delimited JSON (NDJSON), then log chat history.
     """
+    ensure_session_access(current_user, req.session_id)
     return StreamingResponse(
         stream_query_and_log(
             req.query,

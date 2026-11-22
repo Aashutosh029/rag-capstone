@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, field_validator
 
 from src.auth.dependencies import get_current_user
+from src.auth.session_authorization import ensure_session_access
 from src.ingest.url_ingest import ingest_urls
 from src.retrieve.hybrid_retriever import get_connection
 
@@ -42,17 +43,16 @@ def ingest_endpoint(req: IngestRequest, current_user: str = Depends(get_current_
             detail="At least one URL must be provided.",
         )
 
-    user_id = None
-    if current_user:
-        conn = get_connection()
-        try:
-            with conn.cursor() as cur:
-                cur.execute("SELECT id FROM users WHERE username = %s;", (current_user,))
-                row = cur.fetchone()
-                if row:
-                    user_id = row[0]
-        finally:
-            conn.close()
+    conn = get_connection()
+    try:
+        user_id = ensure_session_access(
+            current_user,
+            req.session_id,
+            allow_create=True,
+            conn=conn,
+        )
+    finally:
+        conn.close()
 
     result = ingest_urls(req.urls, session_id=req.session_id, user_id=user_id)
     total_chunks = sum(item.get("n_chunks", 0) for item in result.get("ingested", []))

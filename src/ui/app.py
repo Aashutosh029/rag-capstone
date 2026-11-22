@@ -220,6 +220,27 @@ input::-webkit-credentials-auto-fill-button {
     pointer-events: none !important;
 }
 
+/* Fix: password eye-toggle button — strip blue/accent background so it blends with the input */
+[data-testid="InputToggleShowPassword"],
+[data-baseweb="base-input"] button {
+    background: transparent !important;
+    background-color: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    outline: none !important;
+    color: var(--text3) !important;
+    padding: 0 0.4rem !important;
+    cursor: pointer !important;
+    border-radius: 0 !important;
+    transition: color .15s !important;
+}
+[data-testid="InputToggleShowPassword"]:hover,
+[data-baseweb="base-input"] button:hover {
+    color: var(--text) !important;
+    background: transparent !important;
+    background-color: transparent !important;
+}
+
 .stTextInput label, .stTextArea label {
     color: var(--text2) !important;
     font-size: 0.83rem !important;
@@ -238,6 +259,28 @@ input::-webkit-credentials-auto-fill-button {
 .stChatInput textarea:focus {
     border-color: var(--accent) !important;
     box-shadow: 0 0 0 3px var(--accent-dim) !important;
+}
+
+/* Fix: submit (arrow) button misaligned on initial empty-state render.
+   Streamlit's chat-input wrapper defaults to align-items:flex-end, which
+   pins the button to the bottom of the textarea before the layout has
+   stabilised (first load shows the button out of position; it only snaps
+   to the correct spot after the first message triggers a re-render).
+   Forcing align-items:center on the container and align-self:center on the
+   button ensures correct vertical positioning from the very first paint. */
+[data-testid="stChatInputContainer"] {
+    align-items: center !important;
+}
+[data-testid="stChatInputContainer"] > div {
+    align-items: center !important;
+}
+[data-testid="stChatInputContainer"] button[data-testid="stChatInputSubmitButton"],
+.stChatInput button {
+    align-self: center !important;
+    margin-bottom: 0 !important;
+    position: relative !important;
+    bottom: auto !important;
+    top: auto !important;
 }
 
 /* Hide floating "Press Enter to submit" tooltip */
@@ -625,6 +668,8 @@ details[open] { border: 1px solid var(--border) !important; border-radius: var(-
 }
 .source-card-title { font-weight: 600; color: var(--text); margin-bottom: 0.15rem; }
 .source-card-meta  { color: var(--text3); font-size: 0.75rem; }
+.source-card-link  { font-size: 0.75rem; color: var(--accent); text-decoration: none; opacity: 0.85; }
+.source-card-link:hover { opacity: 1; text-decoration: underline; }
 
 /* Refusal notice */
 .refusal-notice {
@@ -792,6 +837,30 @@ def _parse_error_detail(resp: requests.Response, default: str = "Error occurred"
     return default
 
 
+def _fmt_breadcrumb(title: str, heading: str, title_max: int = 30, heading_max: int = 20) -> str:
+    """
+    Return a formatted citation breadcrumb string.
+
+    Suppresses the heading when it duplicates the title — this happens for
+    single-heading corpora (e.g. SciFact) where the chunk heading is the
+    document title itself, producing a redundant "Title › Title" display.
+
+    Duplication is detected generically: if either string is a prefix of
+    the other (case-insensitive), the heading is omitted.
+    """
+    t = title.strip()
+    h = heading.strip() if heading else ""
+    if h:
+        tl, hl = t.lower(), h.lower()
+        # Suppress when one is a leading prefix of the other (handles truncation
+        # in either direction: DB stores full title, UI clips heading, or vice-versa)
+        if tl.startswith(hl) or hl.startswith(tl):
+            h = ""
+    t_display = t[:title_max] + "…" if len(t) > title_max else t
+    return t_display + (" › " + h[:heading_max] if h else "")
+
+
+@st.cache_data(ttl=60)
 def load_grounding_sessions() -> dict:
     if os.path.exists(SESSION_MAP_PATH):
         try:
@@ -800,6 +869,67 @@ def load_grounding_sessions() -> dict:
         except Exception:
             return {}
     return {}
+
+
+@st.cache_data(ttl=30)
+def load_base_corpora() -> dict:
+    """
+    Query database for base/ingested corpora (WHERE session_id IS NULL).
+    Returns dict: {category: {"category": str, "doc_count": int, "chunk_count": int, "label": str}}
+    """
+    try:
+        from src.retrieve.hybrid_retriever import get_connection
+        conn = get_connection()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT COALESCE(c.category, 'base') AS cat,
+                           COUNT(c.id) AS chunk_count,
+                           COUNT(DISTINCT c.document_id) AS doc_count
+                    FROM chunks c
+                    WHERE c.session_id IS NULL
+                    GROUP BY cat
+                    ORDER BY chunk_count DESC;
+                """)
+                rows = cur.fetchall()
+                out = {}
+                for cat, chunk_count, doc_count in rows:
+                    if chunk_count == 0:
+                        continue
+                    cat_name = "SciFact" if cat.lower() == "scifact" else cat.capitalize()
+                    out[cat] = {
+                        "category": cat,
+                        "chunk_count": chunk_count,
+                        "doc_count": doc_count,
+                        "label": f"Corpus: {cat_name} ({doc_count:,} docs · {chunk_count:,} chunks)",
+                    }
+                return out
+        finally:
+            conn.close()
+    except Exception as exc:
+        print(f"[UI] Error loading base corpora: {exc}", flush=True)
+        return {}
+
+
+@st.cache_data(ttl=30)
+def get_grounding_chunk_counts() -> dict[str, int]:
+    """Check how many chunks actually exist in DB for each grounding session."""
+    try:
+        from src.retrieve.hybrid_retriever import get_connection
+        conn = get_connection()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT session_id::text, COUNT(*)
+                    FROM chunks
+                    WHERE session_id IS NOT NULL
+                    GROUP BY session_id;
+                """)
+                return {str(r[0]): r[1] for r in cur.fetchall()}
+        finally:
+            conn.close()
+    except Exception:
+        return {}
 
 
 # Sentinel — distinguishes a genuinely missing / unparseable metric from a
@@ -817,6 +947,7 @@ def _fmt_mtime(path: str) -> str:
     return datetime.datetime.fromtimestamp(ts).strftime("%d %b %Y")
 
 
+@st.cache_data(ttl=300)
 def load_eval_results() -> dict:
     """
     Read pre-computed benchmark results from eval/results/*.json.
@@ -918,10 +1049,17 @@ def load_eval_results() -> dict:
     return results
 
 
-def load_custom_sessions(grounding_ids: set) -> dict:
+@st.cache_data(ttl=10)
+def load_custom_sessions(
+    grounding_ids: tuple[str, ...],
+    token: str | None,
+    username: str | None,
+    ingest_session_id: str | None,
+    ingest_sources: tuple[tuple[tuple[str, object], ...], ...],
+    ingest_corpus_label: str,
+) -> dict:
     out = {}
     # 1. First attempt: fetch through API if authenticated
-    token = st.session_state.get("access_token")
     if token:
         try:
             resp = requests.get(
@@ -953,7 +1091,6 @@ def load_custom_sessions(grounding_ids: set) -> dict:
     try:
         from src.retrieve.hybrid_retriever import get_connection
         conn = get_connection()
-        username = st.session_state.get("username")
         with conn.cursor() as cur:
             user_id = -1
             if username:
@@ -994,12 +1131,11 @@ def load_custom_sessions(grounding_ids: set) -> dict:
         print(f"[UI] Error loading custom sessions from DB: {exc}", flush=True)
 
     # 3. In-memory overlay for current ingest session to ensure immediate dropdown visibility
-    cur_ingest_sid = st.session_state.get("ingest_session_id")
-    cur_sources = st.session_state.get("ingest_sources", [])
-    indexed_sources = [s for s in cur_sources if s.get("status") == "indexed"]
+    cur_ingest_sid = ingest_session_id
+    indexed_sources = [dict(s) for s in ingest_sources if s.get("status") == "indexed"]
     if cur_ingest_sid and indexed_sources and cur_ingest_sid not in out:
         # Prefer user-defined corpus label; fall back to first document title
-        user_label = (st.session_state.get("ingest_corpus_label") or "").strip()
+        user_label = (ingest_corpus_label or "").strip()
         first_title = user_label or indexed_sources[0].get("title") or indexed_sources[0].get("url") or f"Session {cur_ingest_sid[:8]}"
         total_chunks = sum(s.get("n_chunks", 0) for s in indexed_sources)
         out[cur_ingest_sid] = {
@@ -1034,6 +1170,13 @@ def load_corpus_summary() -> dict | None:
         }
     except Exception:
         return None
+
+
+def invalidate_corpus_caches():
+    """Remove cached corpus discovery after create/delete operations."""
+    load_base_corpora.clear()
+    get_grounding_chunk_counts.clear()
+    load_custom_sessions.clear()
 
 
 def render_copy_button(text: str, key: str):
@@ -1173,6 +1316,8 @@ for _k, _v in [
     ("_edit_msg_idx",       None),     # index of user message being edited
     ("auth_tab",            "sign_in"), # "sign_in" | "create_account"
     ("registered_username", ""),        # pre-fill username after successful registration
+    ("_regen_query",        None),
+    ("_edit_query",         None),
     ("login_error",         None),
     ("login_notice",        None),
     ("register_error",      None),
@@ -1240,6 +1385,7 @@ def do_logout(notice: str | None = None):
         except Exception as e:
             print(f"[UI] Error cleaning up ephemeral sessions on logout: {e}", flush=True)
 
+        invalidate_corpus_caches()
     for k in ("access_token", "username", "messages", "chat_history", "ingest_sources", "ingest_session_id", "active_session_id"):
         st.session_state[k] = None if k not in ("messages", "chat_history", "ingest_sources") else ([] if k != "ingest_session_id" else None)
     st.session_state["ingest_corpus_label"] = ""
@@ -1251,6 +1397,10 @@ def do_logout(notice: str | None = None):
     st.session_state["reset_identifier"] = ""
     st.session_state["reset_question"] = ""
     st.session_state["reset_error"] = None
+    st.session_state["_regen_query"] = None
+    st.session_state["_edit_query"] = None
+    st.session_state["_edit_msg_idx"] = None
+    st.session_state["_prev_corpus_id"] = None
     if notice:
         st.session_state["login_notice"] = notice
     st.rerun()
@@ -1570,19 +1720,39 @@ if not is_authed:
 # ─────────────────────────────────────────────────────────────────────────────
 # LOAD SHARED DATA  (only reached when is_authed == True)
 # ─────────────────────────────────────────────────────────────────────────────
-_grounding_papers = load_grounding_sessions()
-_grounding_ids    = set(m["session_id"] for m in _grounding_papers.values())
-_custom_sessions  = load_custom_sessions(_grounding_ids)
-_eval             = load_eval_results()
-_groq_mode        = os.getenv("GROQ_ACTIVE_MODE", "dev")
-_model_label      = "gpt-oss-120b · demo" if _groq_mode == "demo" else "gpt-oss-20b · dev"
+_base_corpora          = load_base_corpora()
+_grounding_papers      = load_grounding_sessions()
+_grounding_chunk_counts = get_grounding_chunk_counts()
+_grounding_ids         = set(m["session_id"] for m in _grounding_papers.values())
+_custom_sessions = load_custom_sessions(
+    tuple(sorted(_grounding_ids)),
+    st.session_state.get("access_token"),
+    st.session_state.get("username"),
+    st.session_state.get("ingest_session_id"),
+    tuple(tuple(sorted(source.items())) for source in st.session_state.get("ingest_sources", [])),
+    st.session_state.get("ingest_corpus_label", ""),
+)
+_eval                  = load_eval_results()
+_groq_mode             = os.getenv("GROQ_ACTIVE_MODE", "dev")
+_model_label           = "gpt-oss-120b · demo" if _groq_mode == "demo" else "gpt-oss-20b · dev"
 
 # Build session options (label → session_id)
-_session_options: dict[str, str] = {}
+# 1. Base / Ingested corpora (e.g. SciFact) appear at the top
+_session_options: dict[str, str | None] = {}
+for cat, cinfo in _base_corpora.items():
+    _session_options[cinfo["label"]] = None
+
+# 2. Grounding papers (from eval/session_map.json) — only show if actually seeded in DB
 for cite_key, meta in _grounding_papers.items():
+    sid     = meta["session_id"]
+    n_in_db = _grounding_chunk_counts.get(sid, 0)
+    if n_in_db == 0:
+        continue  # paper not seeded in this DB — skip entirely
     t     = meta.get("title", cite_key)
     short = t[:38] + "…" if len(t) > 38 else t
-    _session_options[f"Paper: {short} ({cite_key})"] = meta["session_id"]
+    _session_options[f"Paper: {short} ({cite_key}) · {n_in_db} chk"] = sid
+
+# 3. Custom user-uploaded sessions
 for sid, cm in _custom_sessions.items():
     lbl = f"Custom: {cm['label']}"
     if lbl in _session_options:
@@ -1592,18 +1762,20 @@ for sid, cm in _custom_sessions.items():
 _option_labels = list(_session_options.keys())
 
 # ── Corpus selection: selectbox is the single source of truth.
-# We only push a value INTO the widget key in two cases:
-#   1. First load — no selection stored yet.
-#   2. A programmatic switch was requested (e.g. after ingest completes)
-#      signalled by _corpus_override being set.
-
 _corpus_override = st.session_state.pop("_corpus_override", None)
 
-if "active_corpus_selection" not in st.session_state:
-    # First load: pick the stored active_session_id if it maps to a label,
-    # otherwise fall back to the first available option.
+current_sel = st.session_state.get("active_corpus_selection")
+current_sid = st.session_state.get("active_session_id")
+
+# If no selection, or stored selection is stale/invalid, or stored selection points
+# to an unseeded paper while an ingested corpus is available:
+if (
+    "active_corpus_selection" not in st.session_state
+    or current_sel not in _option_labels
+    or (current_sid and _grounding_chunk_counts.get(current_sid, 0) == 0 and _base_corpora)
+):
     _first_label = None
-    if st.session_state.get("active_session_id"):
+    if "active_session_id" in st.session_state:
         for _lbl, _sid in _session_options.items():
             if _sid == st.session_state["active_session_id"]:
                 _first_label = _lbl
@@ -1615,8 +1787,8 @@ if "active_corpus_selection" not in st.session_state:
         st.session_state["active_corpus_selection"] = _first_label
 
 elif _corpus_override and _corpus_override in _option_labels:
-    # Programmatic switch (e.g. user just ingested and we want to auto-select it)
     st.session_state["active_corpus_selection"] = _corpus_override
+    st.session_state["active_session_id"] = _session_options[_corpus_override]
 
 # Safe default index for the selectbox
 if st.session_state.get("active_corpus_selection") in _option_labels:
@@ -1677,20 +1849,23 @@ with st.sidebar:
         label_visibility="collapsed",
     )
     active_session_id = _session_options.get(selected_label)
-    if active_session_id:
-        st.session_state["active_session_id"] = active_session_id
+    st.session_state["active_session_id"] = active_session_id
 
     # ── Auto-clear chat when user switches to a different corpus
     _prev = st.session_state.get("_prev_corpus_id")
-    if active_session_id and _prev and active_session_id != _prev:
+    if _prev is not None and active_session_id != _prev:
         st.session_state["messages"] = []
         st.session_state["chat_history"] = []
         st.session_state["_corpus_switched_notice"] = True
-    if active_session_id:
-        st.session_state["_prev_corpus_id"] = active_session_id
+    st.session_state["_prev_corpus_id"] = active_session_id
 
     is_grounding = active_session_id in _grounding_ids if active_session_id else False
-    badge_text = f"Session · {active_session_id[:6]}…" if active_session_id else "No session"
+    if active_session_id:
+        badge_text = f"Session · {active_session_id[:6]}…"
+    elif "scifact" in selected_label.lower():
+        badge_text = "Corpus · SciFact"
+    else:
+        badge_text = "Base Corpus"
     st.markdown(f'<div class="badge badge-accent" style="margin:.3rem 0 .6rem;">{badge_text}</div>', unsafe_allow_html=True)
 
     if not is_grounding and active_session_id:
@@ -1701,6 +1876,7 @@ with st.sidebar:
                 timeout=30,
             )
             if del_resp.status_code == 200:
+                invalidate_corpus_caches()
                 st.session_state["active_session_id"] = None
                 if "active_corpus_selection" in st.session_state:
                     del st.session_state["active_corpus_selection"]
@@ -1842,6 +2018,7 @@ with st.sidebar:
                 if st.button("Confirm", type="primary", use_container_width=True):
                     resp = requests.delete(f"{API_BASE_URL}/sessions/{active_session_id}", headers=_headers, timeout=30)
                     if resp.status_code == 200:
+                        invalidate_corpus_caches()
                         st.session_state[del_key] = False
                         if st.session_state.get("active_session_id") == active_session_id:
                             st.session_state["active_session_id"] = None
@@ -1936,15 +2113,17 @@ if is_authed and st.session_state["page"] == "chat":
                             st.session_state["_edit_msg_idx"] = msg_idx
                             st.rerun()
             elif msg.get("is_refusal"):
-                col_ref_space, col_ref_copy = st.columns([0.92, 0.08])
-                with col_ref_copy:
-                    render_copy_button(msg["content"], key=f"copy_{msg_idx}")
+                # Render the card first so the avatar aligns with it
                 st.markdown(f"""
                 <div class="refusal-notice">
                   <strong>Insufficient grounding</strong>
                   {msg["content"]}
                 </div>
                 """, unsafe_allow_html=True)
+                # Copy button below, right-aligned
+                col_ref_space, col_ref_copy = st.columns([0.92, 0.08])
+                with col_ref_copy:
+                    render_copy_button(msg["content"], key=f"copy_{msg_idx}")
             else:
                 # Top-right action controls: Copy and Regenerate (icon-only)
                 col_top_spacer, col_copy, col_regen = st.columns([0.86, 0.07, 0.07])
@@ -1981,14 +2160,18 @@ if is_authed and st.session_state["page"] == "chat":
                     cols = st.columns(min(len(sources), 3))
                     for i, s in enumerate(sources[:3]):
                         with cols[i]:
-                            title    = s.get("doc_title") or s.get("filepath", "Unknown")
-                            heading  = s.get("heading", "")
-                            sc       = s.get("rerank_score")
-                            sc_text  = f"rerank {sc:.2f}" if sc is not None else ""
+                            title       = s.get("doc_title") or s.get("filepath", "Unknown")
+                            heading     = s.get("heading", "")
+                            sc          = s.get("rerank_score")
+                            ext_id      = s.get("external_id")
+                            sc_text     = f"rerank {sc:.2f}" if sc is not None else ""
+                            s2_url      = f"https://www.semanticscholar.org/paper/CorpusId:{ext_id}" if ext_id else ""
+                            link_html   = (f'<a class="source-card-link" href="{s2_url}" '
+                                           f'target="_blank" rel="noopener noreferrer">View paper ↗</a>') if s2_url else ""
                             st.markdown(f"""
                             <div class="source-card">
-                              <div class="source-card-title">{title[:30]}{'…' if len(title)>30 else ''}{' › '+heading[:20] if heading else ''}</div>
-                              <div class="source-card-meta">{sc_text}</div>
+                              <div class="source-card-title">{_fmt_breadcrumb(title, heading)}</div>
+                              <div class="source-card-meta">{sc_text}{(" · " + link_html) if link_html else ""}</div>
                             </div>
                             """, unsafe_allow_html=True)
 
@@ -1998,7 +2181,18 @@ if is_authed and st.session_state["page"] == "chat":
                                 title   = s.get("doc_title") or s.get("filepath", "Unknown")
                                 heading = s.get("heading", "")
                                 sc      = s.get("rerank_score")
-                                st.markdown(f"**{title}{' › '+heading if heading else ''}**" + (f" — rerank {sc:.2f}" if sc else ""))
+                                ext_id  = s.get("external_id")
+                                s2_url  = f"https://www.semanticscholar.org/paper/CorpusId:{ext_id}" if ext_id else ""
+                                link_html = (
+                                    f' · <a class="source-card-link" href="{s2_url}" '
+                                    f'target="_blank" rel="noopener noreferrer">View paper ↗</a>'
+                                ) if s2_url else ""
+                                breadcrumb = _fmt_breadcrumb(title, heading, title_max=999, heading_max=999)
+                                sc_suffix  = f" — rerank {sc:.2f}" if sc else ""
+                                st.markdown(
+                                    f"**{breadcrumb}**{sc_suffix}{link_html}",
+                                    unsafe_allow_html=True,
+                                )
 
                 # Backend caption
                 if msg.get("generation_backend") and not msg.get("is_refusal"):
@@ -2215,6 +2409,7 @@ elif is_authed and st.session_state["page"] == "ingest":
                         # Token expired mid-session
                         do_logout("Session expired. Please sign in again.")
                     elif ingest_resp.status_code == 200:
+                        invalidate_corpus_caches()
                         result = ingest_resp.json()
                         ingested = result.get("ingested", [])
                         failed   = result.get("failed", [])
@@ -2318,6 +2513,7 @@ elif is_authed and st.session_state["page"] == "ingest":
                             timeout=30,
                         )
                         if del_resp.status_code == 200:
+                            invalidate_corpus_caches()
                             st.session_state["ingest_sources"].pop(i)
                             if not st.session_state["ingest_sources"] and st.session_state.get("active_session_id") == ingest_sid:
                                 st.session_state["active_session_id"] = None

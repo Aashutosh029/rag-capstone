@@ -4,6 +4,11 @@ Fetches web pages and extracts clean markdown text using Trafilatura,
 with URL normalization for arXiv HTML papers.
 """
 import re
+import ipaddress
+import socket
+from urllib.parse import urljoin, urlsplit
+
+import httpx
 import trafilatura
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -42,6 +47,57 @@ def normalize_url(url: str) -> str:
     return url
 
 
+def _validate_public_url(url: str) -> str:
+    try:
+        parsed = urlsplit(url)
+    except ValueError as exc:
+        raise FetchError(f"Invalid URL: {exc}") from exc
+
+    if parsed.scheme.lower() != "https":
+        raise FetchError("Only HTTPS URLs are allowed.")
+    if parsed.username is not None or parsed.password is not None:
+        raise FetchError("URLs containing credentials are not allowed.")
+    if not parsed.hostname:
+        raise FetchError("URL must include a hostname.")
+    if parsed.port not in (None, 443):
+        raise FetchError("Only the standard HTTPS port is allowed.")
+
+    try:
+        addresses = socket.getaddrinfo(parsed.hostname, 443, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise FetchError(f"Could not resolve hostname: {parsed.hostname}") from exc
+
+    for address in addresses:
+        ip = ipaddress.ip_address(address[4][0].split("%", 1)[0])
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_unspecified
+            or ip.is_reserved
+        ):
+            raise FetchError("Private, local, or reserved network addresses are not allowed.")
+
+    return url
+
+
+def _fetch_https(url: str) -> str:
+    current = _validate_public_url(url)
+    for _ in range(5):
+        with httpx.Client(timeout=15.0, follow_redirects=False) as client:
+            response = client.get(current)
+        if response.is_redirect:
+            location = response.headers.get("location")
+            if not location:
+                break
+            current = _validate_public_url(urljoin(current, location))
+            continue
+        response.raise_for_status()
+        return response.text
+    raise FetchError("Too many redirects or redirect target is invalid.")
+
+
 def fetch_and_clean(url: str) -> dict:
     """
     Fetches a web page and extracts clean markdown content and title.
@@ -49,7 +105,7 @@ def fetch_and_clean(url: str) -> dict:
     Raises: ExtractionError if fetching fails or content is empty.
     """
     target_url = normalize_url(url)
-    downloaded = trafilatura.fetch_url(target_url)
+    downloaded = _fetch_https(target_url)
 
     if not downloaded:
         raise FetchError(f"Failed to fetch content from URL: {target_url}")

@@ -14,6 +14,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
 from src.auth.dependencies import get_current_user
+from src.auth.session_authorization import ensure_session_access
 
 from src.retrieve.hybrid_retriever import get_connection, get_model, hybrid_retrieve
 from src.api.routes.chat import router as chat_router
@@ -102,6 +103,7 @@ def search(
     if not q.strip():
         raise HTTPException(status_code=400, detail="Query cannot be empty")
 
+    ensure_session_access(current_user, session_id)
     conn = get_connection()
     try:
         results = hybrid_retrieve(q, top_k=top_k, session_id=session_id, conn=conn)

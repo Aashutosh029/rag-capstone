@@ -186,6 +186,7 @@ def answer_query_stream(
             "content":      c.content,
             "rerank_score": r.get("rerank_score"),   # real score; None when reranker was skipped
             "source_url":   r.get("source_url"),
+            "external_id":  r.get("external_id"),    # corpus-level ID (e.g. SciFact CorpusId); None otherwise
         }
         for i, (c, r) in enumerate(zip(chunks, reranked))
     ]

@@ -82,6 +82,14 @@ URLs / arXiv papers (up to 3 per session)
 
 ---
 
+## Corpus
+
+- **Primary Evaluation Corpus**: The project now uses **BEIR SciFact** as its primary evaluation corpus (currently 2,024 of 5,183 total documents ingested, growing via resumable rounds).
+- **Benchmark Rationale**: Swapping to BEIR SciFact enables standard Information Retrieval (IR) benchmark evaluation (evaluating Recall@K, MRR, and nDCG against official qrels) alongside the original domain-agnostic RAG demonstration.
+- **Initial Baseline**: The original 5-document research-paper corpus served as the initial proof-of-concept before this transition.
+
+---
+
 ## Evaluated Performance
 
 Results are stored in `eval/results/` and displayed live in the Kora sidebar.
@@ -176,8 +184,8 @@ This starts:
 
 The database runs on your **local** PostgreSQL instance (port `5432`). The app containers reach it via `host.docker.internal:5432`.
 
-Open **http://localhost:8501** to access Kora.  
-Default dev credentials: `admin` / `admin123` (or register a new user on the sign-up tab).
+Open **http://localhost:8501** to access Kora.
+Create a local account through the sign-up tab. No default administrator credentials are provisioned.
 
 ### 5. First-time model download
 

@@ -164,9 +164,11 @@ def fetch_chunk_details(conn, chunk_ids):
     with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
         cur.execute(
             """
-            SELECT id, chunk_text, doc_title, filepath, heading, category
-            FROM chunks
-            WHERE id = ANY(%s)
+            SELECT c.id, c.chunk_text, c.doc_title, c.filepath, c.heading,
+                   c.category, d.external_id
+            FROM chunks c
+            LEFT JOIN documents d ON d.id = c.document_id
+            WHERE c.id = ANY(%s)
             """,
             (chunk_ids,),
         )
@@ -236,13 +238,14 @@ def hybrid_retrieve(query: str, top_k: int = 5, conn=None, session_id=None):
                 continue
             results.append(
                 {
-                    "chunk_id": chunk_id,
-                    "rrf_score": rrf_score,
+                    "chunk_id":   chunk_id,
+                    "rrf_score":  rrf_score,
                     "chunk_text": detail["chunk_text"],
-                    "doc_title": detail["doc_title"],
-                    "filepath": detail["filepath"],
-                    "heading": detail["heading"],
-                    "category": detail["category"],
+                    "doc_title":  detail["doc_title"],
+                    "filepath":   detail["filepath"],
+                    "heading":    detail["heading"],
+                    "category":   detail["category"],
+                    "external_id": detail.get("external_id"),  # None for non-document chunks
                 }
             )
         return results

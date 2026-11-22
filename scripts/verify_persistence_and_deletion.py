@@ -15,7 +15,11 @@ print("=================================================================")
 
 # Authenticate
 print("\n--- 1. AUTHENTICATE ---")
-login_resp = requests.post(f"{BASE_URL}/auth/login", data={"username": "admin", "password": "admin123"})
+test_user = os.getenv("TEST_USERNAME")
+test_password = os.getenv("TEST_PASSWORD")
+if not test_user or not test_password:
+    raise RuntimeError("Set TEST_USERNAME and TEST_PASSWORD to an explicitly provisioned test account.")
+login_resp = requests.post(f"{BASE_URL}/auth/login", data={"username": test_user, "password": test_password})
 assert login_resp.status_code == 200, f"Login failed: {login_resp.text}"
 token = login_resp.json()["access_token"]
 headers = {"Authorization": f"Bearer {token}"}

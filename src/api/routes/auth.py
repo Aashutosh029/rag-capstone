@@ -157,31 +157,10 @@ def register(req: RegisterRequest) -> RegisterResponse:
     summary="Get security question for password reset",
 )
 def get_security_question(identifier: str) -> SecurityQuestionResponse:
-    ident = identifier.strip()
-    if not ident:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No security question set for this account. Contact your administrator.",
-        )
-
-    conn = psycopg2.connect(DB_DSN)
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT security_question FROM users WHERE username = %s OR email = %s",
-                (ident, ident.lower()),
-            )
-            row = cur.fetchone()
-    finally:
-        conn.close()
-
-    if row is None or row[0] is None or not row[0].strip():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No security question set for this account. Contact your administrator.",
-        )
-
-    return SecurityQuestionResponse(question=row[0])
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Password reset by security question is disabled. Use an administrator-issued reset.",
+    )
 
 
 @router.post(
@@ -189,41 +168,10 @@ def get_security_question(identifier: str) -> SecurityQuestionResponse:
     summary="Reset password using security question verification",
 )
 def reset_password(req: ResetPasswordRequest) -> dict:
-    ident = req.identifier.strip()
-    ans = req.security_answer.strip().lower()
-
-    if len(req.new_password) < 8:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Password must be at least 8 characters long",
-        )
-
-    conn = psycopg2.connect(DB_DSN)
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT username, security_answer_hash FROM users WHERE username = %s OR email = %s",
-                (ident, ident.lower()),
-            )
-            row = cur.fetchone()
-
-            if row is None or row[1] is None or not verify_password(ans, row[1]):
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Incorrect answer or account not found",
-                )
-
-            canonical_username = row[0]
-            new_hash = hash_password(req.new_password)
-            cur.execute(
-                "UPDATE users SET hashed_password = %s WHERE username = %s",
-                (new_hash, canonical_username),
-            )
-        conn.commit()
-    finally:
-        conn.close()
-
-    return {"detail": "Password reset successfully"}
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Password reset by security question is disabled. Use an administrator-issued reset.",
+    )
 
 
 @router.post("/auth/login")

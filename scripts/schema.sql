@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS documents (
     doc_title    TEXT,
     category     TEXT,          -- 'tutorial' | 'how-to' | 'advanced' | 'reference'
     raw_content  TEXT,
+    external_id  TEXT,          -- source dataset's native doc ID (e.g. SciFact corpus _id)
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -44,6 +45,9 @@ CREATE INDEX IF NOT EXISTS idx_chunks_document_id ON chunks(document_id);
 -- Tier-1 metadata filters (for filtered retrieval later)
 CREATE INDEX IF NOT EXISTS idx_chunks_category ON chunks(category);
 CREATE INDEX IF NOT EXISTS idx_chunks_filepath ON chunks(filepath);
+
+-- Fast lookup by dataset-native document ID (used by Phase 4 qrels mapping)
+CREATE INDEX IF NOT EXISTS idx_documents_external_id ON documents(external_id);
 
 -- HNSW index on dense embeddings for ANN search
 -- cosine distance is the standard for normalized embeddings (BGE-M3)

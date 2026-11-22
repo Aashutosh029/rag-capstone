@@ -21,6 +21,7 @@ services:
   app:
     build: .
     container_name: rag-app
+    command: ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "/app/src"]
     environment:
       PYTHONUNBUFFERED: "1"
       PYTHONPATH: "/app"
@@ -36,11 +37,13 @@ services:
       - "8000:8000"
     volumes:
       - hf_cache:/root/.cache/huggingface
+      - ./src:/app/src
+      - ./eval:/app/eval
 
   ui:
     build: .
     container_name: rag-ui
-    command: ["streamlit", "run", "src/ui/app.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.headless=true"]
+    command: ["streamlit", "run", "src/ui/app.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.headless=true", "--server.runOnSave=true"]
     depends_on:
       - app
     env_file:
@@ -55,6 +58,10 @@ services:
       - "host.docker.internal:host-gateway"
     ports:
       - "8501:8501"
+    volumes:
+      - ./src:/app/src
+      - ./eval:/app/eval
+      - ./logo:/app/logo
 
 volumes:
   # pgdata:

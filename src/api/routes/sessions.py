@@ -295,6 +295,12 @@ def delete_source(
     conn = get_connection()
     try:
         with conn.cursor() as cur:
+            cur.execute("SELECT id FROM users WHERE username = %s;", (current_user,))
+            urow = cur.fetchone()
+            if not urow:
+                raise HTTPException(status_code=404, detail="User not found")
+            user_id = urow[0]
+
             # Delete matching chunks and collect affected document IDs
             cur.execute(
                 """
@@ -302,12 +308,13 @@ def delete_source(
                     DELETE FROM chunks
                     WHERE session_id = %s
                       AND source_url  = %s
+                      AND user_id = %s
                     RETURNING id, document_id
                 )
                 SELECT COUNT(*), array_agg(DISTINCT document_id)
                 FROM deleted_chunks;
                 """,
-                (sid, src),
+                (sid, src, user_id),
             )
             row = cur.fetchone()
             chunks_deleted = row[0] if row else 0

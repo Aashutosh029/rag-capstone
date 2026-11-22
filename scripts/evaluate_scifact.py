@@ -250,9 +250,13 @@ def run_evaluation(
     out_json: Path = DEFAULT_OUT_JSON,
     out_md: Path = DEFAULT_OUT_MD,
     dump_per_query: bool = False,
+    query_start: int = 0,
+    query_limit: int | None = None,
 ):
     load_dotenv()
-    queries = load_test_queries(TEST_QUERIES_PATH, limit=limit)
+    all_queries = load_test_queries(TEST_QUERIES_PATH, limit=limit)
+    queries = all_queries[query_start:query_start + query_limit if query_limit is not None else None]
+    query_end = query_start + query_limit if query_limit is not None else query_start + len(queries)
     qrels = load_qrels(QRELS_PATH)
     n_queries = len(queries)
 
@@ -275,6 +279,7 @@ def run_evaluation(
         hybrid_rows = []
         rerank_rows = []
         per_query_rows = {"dense": [], "sparse": [], "hybrid": []}
+        per_query_rerank_rows = []
 
         t_start = time.perf_counter()
 
@@ -334,6 +339,8 @@ def run_evaluation(
                     [chunk_to_ext[r["chunk_id"]] for r in reranked if r["chunk_id"] in chunk_to_ext]
                 )[:10]
                 rerank_rows.append({"retrieved": rerank_docs, "relevant": relevant_docs})
+                if dump_per_query:
+                    per_query_rerank_rows.append({"query_id": qid, "retrieved": rerank_docs})
 
             # Progress logging
             if idx % log_interval == 0 or idx == n_queries:
@@ -375,11 +382,23 @@ def run_evaluation(
         print(f"\n[Saved JSON] {out_json}")
 
         if dump_per_query:
-            per_query_path = REPO_ROOT / "eval_results" / "per_query.json"
+            per_query_name = (
+                f"per_query_{query_start}_{query_end}.json"
+                if query_limit is not None
+                else "per_query.json"
+            )
+            per_query_path = REPO_ROOT / "eval_results" / per_query_name
             per_query_path.parent.mkdir(parents=True, exist_ok=True)
             with open(per_query_path, "w", encoding="utf-8") as f:
                 json.dump(per_query_rows, f, indent=2)
             print(f"[Saved Per-Query JSON] {per_query_path}")
+
+        if dump_per_query and not skip_rerank:
+            per_query_rerank_path = REPO_ROOT / "eval_results" / f"per_query_rerank_{query_start}_{query_end}.json"
+            per_query_rerank_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(per_query_rerank_path, "w", encoding="utf-8") as f:
+                json.dump({"rerank": per_query_rerank_rows}, f, indent=2)
+            print(f"[Saved Rerank Per-Query JSON] {per_query_rerank_path}")
 
         # Save Markdown output
         out_md.parent.mkdir(parents=True, exist_ok=True)
@@ -399,6 +418,18 @@ def main():
         type=int,
         default=None,
         help="Limit number of queries to evaluate (e.g. 5 for smoke test). Default: evaluate all.",
+    )
+    parser.add_argument(
+        "--query-start",
+        type=int,
+        default=0,
+        help="Start index in the ordered test-query list (default: 0).",
+    )
+    parser.add_argument(
+        "--query-limit",
+        type=int,
+        default=None,
+        help="Number of queries to evaluate from query-start (default: all remaining).",
     )
     parser.add_argument(
         "--skip-rerank",
@@ -448,15 +479,23 @@ def main():
     if args.limit is not None and args.limit < log_interval:
         log_interval = 1
 
+    output_json = args.output_json
+    output_md = args.output_md
+    if args.query_limit is not None:
+        output_json = REPO_ROOT / "eval_results" / f"evaluation_results_{args.query_start}_{args.query_start + args.query_limit}.json"
+        output_md = REPO_ROOT / "eval_results" / f"evaluation_results_{args.query_start}_{args.query_start + args.query_limit}.md"
+
     run_evaluation(
         limit=args.limit,
         skip_rerank=args.skip_rerank,
         candidate_pool_size=args.candidate_pool_size,
         rerank_pool_size=args.rerank_pool_size,
         log_interval=log_interval,
-        out_json=args.output_json,
-        out_md=args.output_md,
+        out_json=output_json,
+        out_md=output_md,
         dump_per_query=args.dump_per_query,
+        query_start=args.query_start,
+        query_limit=args.query_limit,
     )
 
 
