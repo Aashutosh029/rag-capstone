@@ -1947,6 +1947,12 @@ with st.sidebar:
                 unsafe_allow_html=True,
             )
 
+        # ── Baseline caption
+        st.caption(
+            "Baseline: FastAPI-docs retrieval (25 queries) and grounding-papers generation (19 QA). "
+            "SciFact results: see report."
+        )
+
         # ── Warning banner when any file failed to load
         if _errs:
             errs_joined = " · ".join(_errs)
