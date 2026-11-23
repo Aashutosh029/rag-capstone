@@ -1132,7 +1132,7 @@ def load_custom_sessions(
 
     # 3. In-memory overlay for current ingest session to ensure immediate dropdown visibility
     cur_ingest_sid = ingest_session_id
-    indexed_sources = [dict(s) for s in ingest_sources if s.get("status") == "indexed"]
+    indexed_sources = [d for d in map(dict, ingest_sources) if d.get("status") == "indexed"]
     if cur_ingest_sid and indexed_sources and cur_ingest_sid not in out:
         # Prefer user-defined corpus label; fall back to first document title
         user_label = (ingest_corpus_label or "").strip()

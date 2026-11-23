@@ -7,6 +7,7 @@ Then test: http://127.0.0.1:8000/docs (interactive Swagger UI)
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import logging
+import os
 from pathlib import Path
 import time
 
@@ -59,6 +60,24 @@ async def lifespan(app: FastAPI):
         _t_load * 1000,
     )
     print(f"[TIMING][STARTUP] bge_m3_startup_load: {_t_load:.2f}s  — model now warm, singleton cached.")
+
+    # Preload BGE-reranker-v2-m3 cross-encoder if enabled so first query does not timeout.
+    if os.getenv("RERANK_ENABLED", "true").lower() == "true":
+        print("[TIMING][STARTUP] Preloading BGE-reranker model (startup cold load)...")
+        _t0_rr = time.perf_counter()
+        try:
+            from src.rerank.reranker import get_reranker
+            get_reranker()
+            _t_load_rr = time.perf_counter() - _t0_rr
+            baseline_logger.info(
+                "bge_reranker_load_complete wall_timestamp=%s duration_ms=%.3f",
+                datetime.now(timezone.utc).isoformat(),
+                _t_load_rr * 1000,
+            )
+            print(f"[TIMING][STARTUP] bge_reranker_startup_load: {_t_load_rr:.2f}s  — reranker warm, singleton cached.")
+        except Exception as exc:
+            print(f"[TIMING][STARTUP] Reranker preload failed (will fallback to lazy load): {exc}")
+
     print("[TIMING][STARTUP] API ready.")
     yield
     # No explicit teardown needed — psycopg2 connections are opened
