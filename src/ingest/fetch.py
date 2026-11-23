@@ -13,6 +13,11 @@ import trafilatura
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 
+# RFC 6052 §2.1 — NAT64 well-known prefix. Python's ipaddress marks these
+# IPv6 addresses as is_reserved even though they embed public IPv4 addresses.
+# We unwrap the embedded IPv4 and apply the same set of checks to it.
+_NAT64_PREFIX = ipaddress.ip_network("64:ff9b::/96")
+
 
 class ExtractionError(Exception):
     """Base class for all fetch/extraction failures."""
@@ -68,14 +73,25 @@ def _validate_public_url(url: str) -> str:
         raise FetchError(f"Could not resolve hostname: {parsed.hostname}") from exc
 
     for address in addresses:
-        ip = ipaddress.ip_address(address[4][0].split("%", 1)[0])
+        raw_ip = ipaddress.ip_address(address[4][0].split("%", 1)[0])
+
+        # Unwrap IPv4-mapped IPv6 (::ffff:x.x.x.x) so checks hit the real IPv4.
+        if isinstance(raw_ip, ipaddress.IPv6Address) and raw_ip.ipv4_mapped is not None:
+            check_ip: ipaddress.IPv4Address | ipaddress.IPv6Address = raw_ip.ipv4_mapped
+        # Unwrap NAT64 (64:ff9b::/96) — Python marks these as is_reserved even
+        # though the last 32 bits are a public IPv4.  Extract the embedded IPv4.
+        elif isinstance(raw_ip, ipaddress.IPv6Address) and raw_ip in _NAT64_PREFIX:
+            check_ip = ipaddress.ip_address(raw_ip.packed[-4:])
+        else:
+            check_ip = raw_ip
+
         if (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_multicast
-            or ip.is_unspecified
-            or ip.is_reserved
+            check_ip.is_private
+            or check_ip.is_loopback
+            or check_ip.is_link_local
+            or check_ip.is_multicast
+            or check_ip.is_unspecified
+            or check_ip.is_reserved
         ):
             raise FetchError("Private, local, or reserved network addresses are not allowed.")
 

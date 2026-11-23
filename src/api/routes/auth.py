@@ -159,7 +159,7 @@ def register(req: RegisterRequest) -> RegisterResponse:
 def get_security_question(identifier: str) -> SecurityQuestionResponse:
     raise HTTPException(
         status_code=status.HTTP_410_GONE,
-        detail="Password reset by security question is disabled. Use an administrator-issued reset.",
+        detail="Password reset is disabled. Contact the site administrator to reset your password.",
     )
 
 
@@ -170,7 +170,7 @@ def get_security_question(identifier: str) -> SecurityQuestionResponse:
 def reset_password(req: ResetPasswordRequest) -> dict:
     raise HTTPException(
         status_code=status.HTTP_410_GONE,
-        detail="Password reset by security question is disabled. Use an administrator-issued reset.",
+        detail="Password reset is disabled. Contact the site administrator to reset your password.",
     )
 
 
