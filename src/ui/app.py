@@ -1949,8 +1949,8 @@ with st.sidebar:
 
         # ── Baseline caption
         st.caption(
-            "Baseline: FastAPI-docs retrieval (25 queries) and grounding-papers generation (19 QA). "
-            "SciFact results: see report."
+            "Cards show earlier baselines on other corpora (FastAPI-docs retrieval, grounding-paper faithfulness), not SciFact. "
+            "SciFact retrieval results: see report."
         )
 
         # ── Warning banner when any file failed to load
@@ -1965,7 +1965,7 @@ with st.sidebar:
 
         with st.expander("Full benchmark", expanded=False):
             if p5:
-                st.markdown("**P5 retrieval · 25 queries**")
+                st.markdown("**Earlier work: P5 retrieval · 25 queries**")
                 st.markdown(f"""
                 <table class="eval-tbl">
                   <thead><tr><th>Metric</th><th>Pre</th><th>Post</th></tr></thead>
@@ -1982,7 +1982,7 @@ with st.sidebar:
                     if p6["answered_faithfulness"] is not _MISSING
                     else '<span style="color:var(--amber);">N/A — no answered positive pairs</span>'
                 )
-                st.markdown("**P6 session eval · 19 pairs**")
+                st.markdown("**Earlier work: P6 session eval · 19 pairs**")
                 st.markdown(f"""
                 <table class="eval-tbl">
                   <thead><tr><th>Metric</th><th>Value</th></tr></thead>
