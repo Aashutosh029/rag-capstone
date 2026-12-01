@@ -1,0 +1,11 @@
+{
+  "git_commit": "d9c5e90da044f1d532ac6f4802d073434e09aaed",
+  "date": "2026-11-24T10:45:54.619278",
+  "seed": 42,
+  "candidate_pool_size": 25,
+  "TOP_N_PER_MODE": 20,
+  "RRF_K": 60,
+  "RERANK_TOP_N": 8,
+  "RERANK_TOP_K": 5,
+  "reranker_model_name": "BAAI/bge-reranker-v2-m3"
+}
